@@ -1,0 +1,2926 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>WordPulse — Умный тренажёр английских слов</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Roboto', 'system-ui', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#EFF6FF',
+              100: '#DBEAFE',
+              200: '#BFDBFE',
+              500: '#2563EB',
+              600: '#1A73E8',
+              700: '#1D4ED8',
+            },
+            ink: '#111827',
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Google Fonts & Material Icons -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet" />
+
+  <!-- Firebase Compat SDKs (Realtime Database + Firestore + App) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+  <style>
+    * {
+      -webkit-tap-highlight-color: transparent;
+      box-sizing: border-box;
+    }
+    body {
+      background-color: #F8FAFC;
+      color: #111827;
+      font-family: 'Inter', sans-serif;
+      overflow-x: hidden;
+      padding-bottom: 88px;
+    }
+    .material-icons-round {
+      font-size: 20px;
+      line-height: 1;
+      vertical-align: middle;
+      user-select: none;
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.7; }
+      70% { transform: scale(1.25); opacity: 0; }
+      100% { transform: scale(1.25); opacity: 0; }
+    }
+    .mic-pulse::before {
+      content: '';
+      position: absolute;
+      inset: -6px;
+      border-radius: 9999px;
+      background: #1A73E8;
+      animation: pulseRing 1.4s infinite;
+      z-index: 0;
+    }
+    .card-shadow {
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.06);
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-brand-100 selection:text-brand-700">
+
+  <!-- TOP HEADER -->
+  <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
+    <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-brand-600 text-white flex items-center justify-center shadow-sm">
+          <span class="material-icons-round">auto_stories</span>
+        </div>
+        <div>
+          <h1 class="text-base font-extrabold tracking-tight text-ink leading-tight">WordPulse</h1>
+          <div class="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+            <span id="syncDot" class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>
+            <span id="syncLabel">Синхронизировано</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <!-- Daily Progress Chip -->
+        <button onclick="switchTab('plan')" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-brand-50 border border-brand-200/70 text-brand-700 text-xs font-bold active:scale-95 transition">
+          <span class="material-icons-round text-[16px]">local_fire_department</span>
+          <span id="headerDailyCounter">0/15</span>
+        </button>
+
+        <!-- Manual Cloud Sync Button -->
+        <button id="forceSyncBtn" onclick="syncAllToFirebase(true)" title="Синхронизировать с Firebase" class="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 flex items-center justify-center active:scale-95 transition">
+          <span class="material-icons-round text-[19px]">cloud_sync</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- TOAST NOTIFICATION BANNER -->
+  <div id="toastContainer" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md pointer-events-none flex flex-col gap-2"></div>
+
+  <!-- MAIN VIEW CONTAINER -->
+  <main class="max-w-3xl mx-auto px-4 pt-4">
+
+    <!-- ==================== TAB 1: DICTIONARY (BUSUU STYLE) ==================== -->
+    <section id="view-dictionary" class="space-y-4">
+
+      <!-- Strength Filter Pills (Busuu style) -->
+      <div class="grid grid-cols-4 gap-2">
+        <button onclick="setStrengthFilter('all')" id="str-btn-all" class="str-pill p-2.5 rounded-2xl border text-left transition active:scale-95">
+          <div class="text-[11px] font-semibold text-slate-500">Все слова</div>
+          <div id="count-all" class="text-base font-extrabold text-ink mt-0.5">0</div>
+        </button>
+
+        <button onclick="setStrengthFilter('strong')" id="str-btn-strong" class="str-pill p-2.5 rounded-2xl border text-left transition active:scale-95">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-semibold text-emerald-700">Сильные</span>
+            <span class="inline-flex items-end gap-[2px] h-3">
+              <i class="w-1 h-1.5 bg-emerald-500 rounded-xs"></i>
+              <i class="w-1 h-2.5 bg-emerald-500 rounded-xs"></i>
+              <i class="w-1 h-3 bg-emerald-500 rounded-xs"></i>
+            </span>
+          </div>
+          <div id="count-strong" class="text-base font-extrabold text-ink mt-0.5">0</div>
+        </button>
+
+        <button onclick="setStrengthFilter('medium')" id="str-btn-medium" class="str-pill p-2.5 rounded-2xl border text-left transition active:scale-95">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-semibold text-amber-700">Средние</span>
+            <span class="inline-flex items-end gap-[2px] h-3">
+              <i class="w-1 h-1.5 bg-amber-500 rounded-xs"></i>
+              <i class="w-1 h-2.5 bg-amber-500 rounded-xs"></i>
+              <i class="w-1 h-3 bg-slate-200 rounded-xs"></i>
+            </span>
+          </div>
+          <div id="count-medium" class="text-base font-extrabold text-ink mt-0.5">0</div>
+        </button>
+
+        <button onclick="setStrengthFilter('weak')" id="str-btn-weak" class="str-pill relative p-2.5 rounded-2xl border text-left transition active:scale-95">
+          <span id="weakPillBadge" class="hidden absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-red-500 ring-2 ring-white"></span>
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-semibold text-rose-700">Слабые</span>
+            <span class="inline-flex items-end gap-[2px] h-3">
+              <i class="w-1 h-1.5 bg-rose-500 rounded-xs"></i>
+              <i class="w-1 h-2.5 bg-slate-200 rounded-xs"></i>
+              <i class="w-1 h-3 bg-slate-200 rounded-xs"></i>
+            </span>
+          </div>
+          <div id="count-weak" class="text-base font-extrabold text-ink mt-0.5">0</div>
+        </button>
+      </div>
+
+      <!-- Search + Sort + Merge Subtopics Controls -->
+      <div class="bg-white rounded-2xl p-3.5 border border-slate-200/80 card-shadow space-y-3">
+        <!-- Search Input -->
+        <div class="relative">
+          <span class="material-icons-round absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">search</span>
+          <input id="searchInput" type="text" oninput="handleSearchInput(this.value)" placeholder="Поиск по английскому или переводу..." class="w-full pl-10 pr-9 py-2.5 rounded-xl bg-slate-100/80 border border-transparent focus:border-brand-500 focus:bg-white text-sm font-medium text-ink placeholder-slate-400 outline-none transition" />
+          <button id="clearSearchBtn" onclick="clearSearch()" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-ink">
+            <span class="material-icons-round text-[18px]">close</span>
+          </button>
+        </div>
+
+        <!-- Main Topic Selector & Sort -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Тема</label>
+            <select id="topicSelect" onchange="handleTopicChange(this.value)" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold text-ink outline-none focus:border-brand-500"></select>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Сортировка</label>
+            <select id="sortSelect" onchange="handleSortChange(this.value)" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold text-ink outline-none focus:border-brand-500">
+              <option value="due_first">Сначала слабые / к повторению</option>
+              <option value="alpha_asc">По алфавиту (A → Z)</option>
+              <option value="alpha_desc">По алфавиту (Z → A)</option>
+              <option value="strength_desc">Сначала самые сильные</option>
+              <option value="custom_first">Сначала мои добавленные</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Merge Subtopics Toggle + Subtopic Chips -->
+        <div class="pt-1 border-t border-slate-100">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+              <span class="material-icons-round text-brand-600 text-[18px]">account_tree</span>
+              Объединить все субтемы с родной темой
+            </span>
+            <button id="mergeSubtopicsToggle" onclick="toggleMergeSubtopics()" role="switch" aria-checked="false" class="w-11 h-6 rounded-full bg-slate-200 p-0.5 transition-colors duration-200 flex items-center">
+              <span id="mergeSubtopicsKnob" class="w-5 h-5 rounded-full bg-white shadow transform transition-transform duration-200 translate-x-0"></span>
+            </button>
+          </div>
+
+          <!-- Subtopics Horizontal Scroll -->
+          <div id="subtopicContainer" class="mt-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
+        </div>
+      </div>
+
+      <!-- Active Filter Info Bar -->
+      <div class="flex items-center justify-between px-1">
+        <div class="text-xs font-semibold text-slate-500">
+          Показано слов: <span id="filteredCountText" class="text-ink font-bold">0</span>
+        </div>
+        <button onclick="resetAllFilters()" class="text-xs font-semibold text-brand-600 hover:text-brand-700 flex items-center gap-1">
+          <span class="material-icons-round text-[15px]">restart_alt</span>
+          Сбросить фильтры
+        </button>
+      </div>
+
+      <!-- Word List Container (Busuu Cards) -->
+      <div id="wordListContainer" class="space-y-2.5"></div>
+
+      <!-- Load More Button -->
+      <div id="loadMoreWrapper" class="pt-2 pb-4 text-center hidden">
+        <button onclick="loadMoreWords()" class="px-5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-bold text-brand-600 hover:bg-brand-50 shadow-xs active:scale-95 transition">
+          Показать ещё слова
+        </button>
+      </div>
+
+      <!-- Floating Action Button: Practice Filtered Words (Like Busuu bottom pill) -->
+      <div class="fixed bottom-20 left-1/2 -translate-x-1/2 z-20 w-[92%] max-w-md">
+        <button onclick="startTrainingSession('smart')" class="w-full py-3.5 px-5 rounded-full bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm shadow-lg shadow-brand-600/30 flex items-center justify-between active:scale-[0.98] transition">
+          <span class="flex items-center gap-2">
+            <span class="material-icons-round text-[20px]">psychology</span>
+            <span id="ctaTrainLabel">Повторить слова к закреплению</span>
+          </span>
+          <span class="material-icons-round">chevron_right</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: SMART TRAINING ENGINE ==================== -->
+    <section id="view-train" class="hidden space-y-4">
+
+      <!-- Mode Selector Screen (when no active session) -->
+      <div id="trainSetupScreen" class="space-y-4">
+        <div class="bg-white rounded-2xl p-5 border border-slate-200/80 card-shadow">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700 text-xs font-bold mb-2">
+                <span class="material-icons-round text-[15px]">verified</span>
+                Анти-зубрёжка система
+              </span>
+              <h2 class="text-xl font-extrabold text-ink">Умная тренировка</h2>
+              <p class="text-xs text-slate-500 mt-1 leading-relaxed">
+                Комбинирует фото-память, живое произношение, аудирование и активный ввод без угадывания.
+              </p>
+            </div>
+            <div class="w-12 h-12 rounded-2xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+              <span class="material-icons-round text-[28px]">school</span>
+            </div>
+          </div>
+
+          <!-- Anti-bad-habit guard info -->
+          <div class="mt-4 p-3 rounded-xl bg-slate-50 border border-slate-200/70 flex items-start gap-2.5">
+            <span class="material-icons-round text-brand-600 text-[18px] mt-0.5">shield</span>
+            <div class="text-xs text-slate-600 leading-relaxed">
+              <strong class="text-ink">Защита от вредных привычек:</strong> слабые слова нельзя просто «угадать» кликом — система попросит ввести слово по картинке или произнести его вслух.
+            </div>
+          </div>
+        </div>
+
+        <!-- Training Modes Grid -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button onclick="startTrainingSession('smart')" class="bg-white p-4 rounded-2xl border-2 border-brand-500 text-left card-shadow hover:bg-brand-50/30 active:scale-[0.98] transition relative">
+            <span id="trainModeSmartDot" class="hidden absolute top-3.5 right-3.5 w-3 h-3 rounded-full bg-red-500"></span>
+            <div class="w-10 h-10 rounded-xl bg-brand-600 text-white flex items-center justify-center mb-3">
+              <span class="material-icons-round">auto_awesome</span>
+            </div>
+            <div class="font-extrabold text-ink text-sm">Умный микс дня</div>
+            <div class="text-xs text-slate-500 mt-1">Слабые слова + новые из текущей темы (10 слов)</div>
+          </button>
+
+          <button onclick="startTrainingSession('picture')" class="bg-white p-4 rounded-2xl border border-slate-200 text-left card-shadow hover:border-brand-300 active:scale-[0.98] transition">
+            <div class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center mb-3">
+              <span class="material-icons-round">image_search</span>
+            </div>
+            <div class="font-extrabold text-ink text-sm">Введите слово на картинке</div>
+            <div class="text-xs text-slate-500 mt-1">Прямая визуальная ассоциация без перевода-костыля</div>
+          </button>
+
+          <button onclick="startTrainingSession('speaking')" class="bg-white p-4 rounded-2xl border border-slate-200 text-left card-shadow hover:border-brand-300 active:scale-[0.98] transition">
+            <div class="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-3">
+              <span class="material-icons-round">mic</span>
+            </div>
+            <div class="font-extrabold text-ink text-sm">Произнесите это слово</div>
+            <div class="text-xs text-slate-500 mt-1">Проверка речи через микрофон и распознавание Google</div>
+          </button>
+
+          <button onclick="startTrainingSession('translate')" class="bg-white p-4 rounded-2xl border border-slate-200 text-left card-shadow hover:border-brand-300 active:scale-[0.98] transition">
+            <div class="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center mb-3">
+              <span class="material-icons-round">translate</span>
+            </div>
+            <div class="font-extrabold text-ink text-sm">Как это слово перевести?</div>
+            <div class="text-xs text-slate-500 mt-1">Активный перевод EN ↔ RU и контекстные фразы</div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Active Exercise Card -->
+      <div id="trainActiveScreen" class="hidden space-y-4">
+        <!-- Session Progress Bar -->
+        <div class="flex items-center gap-3">
+          <button onclick="exitTrainingSession()" class="w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:text-ink">
+            <span class="material-icons-round">close</span>
+          </button>
+          <div class="flex-1 h-2.5 bg-slate-200 rounded-full overflow-hidden">
+            <div id="sessionProgressBar" class="h-full bg-brand-600 rounded-full transition-all duration-300" style="width: 10%"></div>
+          </div>
+          <span id="sessionStepCounter" class="text-xs font-extrabold text-slate-600">1/10</span>
+        </div>
+
+        <!-- Exercise Card Container -->
+        <div id="exerciseCard" class="bg-white rounded-3xl p-5 border border-slate-200/90 card-shadow space-y-4"></div>
+      </div>
+
+      <!-- Session Summary Screen -->
+      <div id="trainSummaryScreen" class="hidden bg-white rounded-3xl p-6 border border-slate-200 card-shadow text-center space-y-4">
+        <div class="w-16 h-16 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
+          <span class="material-icons-round text-[36px]">emoji_events</span>
+        </div>
+        <h3 class="text-xl font-extrabold text-ink">Тренировка завершена!</h3>
+        <p id="summarySubtitle" class="text-sm text-slate-500">Отличная работа! Сила слов обновлена и сохранена в облаке.</p>
+        <div class="grid grid-cols-3 gap-2 pt-2">
+          <div class="p-3 rounded-2xl bg-slate-50">
+            <div class="text-xs text-slate-500 font-semibold">Пройдено</div>
+            <div id="sumTotal" class="text-lg font-extrabold text-ink mt-0.5">10</div>
+          </div>
+          <div class="p-3 rounded-2xl bg-emerald-50">
+            <div class="text-xs text-emerald-700 font-semibold">Точность</div>
+            <div id="sumAccuracy" class="text-lg font-extrabold text-emerald-700 mt-0.5">90%</div>
+          </div>
+          <div class="p-3 rounded-2xl bg-brand-50">
+            <div class="text-xs text-brand-700 font-semibold">Усилено</div>
+            <div id="sumUpgraded" class="text-lg font-extrabold text-brand-700 mt-0.5">+8</div>
+          </div>
+        </div>
+        <div class="pt-2 flex gap-2">
+          <button onclick="exitTrainingSession()" class="flex-1 py-3 rounded-xl bg-slate-100 text-ink font-bold text-sm">В меню</button>
+          <button onclick="startTrainingSession('smart')" class="flex-1 py-3 rounded-xl bg-brand-600 text-white font-bold text-sm">Ещё раунд</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: ADD CUSTOM WORD ==================== -->
+    <section id="view-add" class="hidden space-y-4">
+      <div class="bg-white rounded-2xl p-5 border border-slate-200/80 card-shadow space-y-4">
+        <div class="flex items-center gap-2.5">
+          <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center">
+            <span class="material-icons-round">add_circle</span>
+          </div>
+          <div>
+            <h2 class="text-lg font-extrabold text-ink">Добавить своё слово</h2>
+            <p class="text-xs text-slate-500">Сохраняется на телефон и в Firebase Realtime DB / Firestore</p>
+          </div>
+        </div>
+
+        <form id="addWordForm" onsubmit="handleAddWordSubmit(event)" class="space-y-3.5">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Английское слово *</label>
+            <div class="flex gap-2">
+              <input id="newWordEn" type="text" required placeholder="Например: backpack" class="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold text-ink outline-none focus:border-brand-500 focus:bg-white" />
+              <button type="button" onclick="autoFetchWordDetails()" class="px-3.5 py-2.5 rounded-xl bg-brand-50 text-brand-700 text-xs font-bold hover:bg-brand-100 flex items-center gap-1 shrink-0">
+                <span class="material-icons-round text-[16px]">auto_fix_high</span>
+                Авто-фото
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Перевод на русский *</label>
+            <input id="newWordRu" type="text" required placeholder="Например: рюкзак" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold text-ink outline-none focus:border-brand-500 focus:bg-white" />
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">Тема</label>
+              <select id="newWordTopic" onchange="updateAddSubtopicOptions()" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold text-ink outline-none focus:border-brand-500"></select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">Субтема (подтема)</label>
+              <input id="newWordSubtopic" list="subtopicDatalist" placeholder="Выберите или введите новую" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold text-ink outline-none focus:border-brand-500 focus:bg-white" />
+              <datalist id="subtopicDatalist"></datalist>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Пример предложения (необязательно)</label>
+            <input id="newWordExample" type="text" placeholder="I put my laptop in my backpack." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-ink outline-none focus:border-brand-500 focus:bg-white" />
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Ссылка на картинку (автоподбор или своя URL)</label>
+            <input id="newWordImgUrl" type="url" placeholder="https://..." oninput="previewNewWordImage(this.value)" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-ink outline-none focus:border-brand-500 focus:bg-white" />
+            <div id="newWordImgPreviewBox" class="mt-2 hidden items-center gap-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <img id="newWordImgPreview" src="" alt="Preview" class="w-16 h-12 object-cover rounded-lg bg-slate-200" />
+              <span class="text-xs text-slate-500 font-medium">Предпросмотр картинки слова</span>
+            </div>
+          </div>
+
+          <button type="submit" class="w-full py-3.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm shadow-md shadow-brand-600/20 flex items-center justify-center gap-2 active:scale-[0.99] transition">
+            <span class="material-icons-round">save</span>
+            Сохранить слово в словарь и Firebase
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: STATISTICS ==================== -->
+    <section id="view-stats" class="hidden space-y-4">
+      <div class="bg-white rounded-2xl p-5 border border-slate-200/80 card-shadow space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-lg font-extrabold text-ink">Статистика прогресса</h2>
+            <p class="text-xs text-slate-500">Аналитика повторений и скорости запоминания</p>
+          </div>
+          <!-- Period Filter Pills -->
+          <div class="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-200/70">
+            <button onclick="setStatsPeriod('day')" id="stat-tab-day" class="stat-period-btn px-2.5 py-1 rounded-lg text-xs font-bold transition">День</button>
+            <button onclick="setStatsPeriod('week')" id="stat-tab-week" class="stat-period-btn px-2.5 py-1 rounded-lg text-xs font-bold transition">Неделя</button>
+            <button onclick="setStatsPeriod('month')" id="stat-tab-month" class="stat-period-btn px-2.5 py-1 rounded-lg text-xs font-bold transition">Месяц</button>
+            <button onclick="setStatsPeriod('year')" id="stat-tab-year" class="stat-period-btn px-2.5 py-1 rounded-lg text-xs font-bold transition">Год</button>
+          </div>
+        </div>
+
+        <!-- Summary Metrics -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div class="p-3 rounded-2xl bg-brand-50/70 border border-brand-100">
+            <div class="text-[11px] font-bold text-brand-700">Повторено за период</div>
+            <div id="statReviewsCount" class="text-xl font-extrabold text-ink mt-1">0</div>
+          </div>
+          <div class="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-100">
+            <div class="text-[11px] font-bold text-emerald-700">Сильных слов</div>
+            <div id="statStrongTotal" class="text-xl font-extrabold text-ink mt-1">0</div>
+          </div>
+          <div class="p-3 rounded-2xl bg-amber-50/70 border border-amber-100">
+            <div class="text-[11px] font-bold text-amber-700">Средняя точность</div>
+            <div id="statAvgAccuracy" class="text-xl font-extrabold text-ink mt-1">0%</div>
+          </div>
+          <div class="p-3 rounded-2xl bg-slate-100/80 border border-slate-200/70">
+            <div class="text-[11px] font-bold text-slate-600">Ударный режим</div>
+            <div id="statStreakDays" class="text-xl font-extrabold text-ink mt-1">1 дн.</div>
+          </div>
+        </div>
+
+        <!-- Chart Canvas -->
+        <div class="pt-2">
+          <div class="flex items-center justify-between mb-2">
+            <span id="chartTitle" class="text-xs font-bold text-slate-700">Активность за неделю (слов в день)</span>
+            <span class="text-[11px] font-semibold text-brand-600">Цель: 15 слов/день</span>
+          </div>
+          <div class="w-full h-52 bg-slate-50 rounded-2xl p-3 border border-slate-200/70 relative">
+            <canvas id="statsChartCanvas" class="w-full h-full"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Strength Distribution Bar -->
+      <div class="bg-white rounded-2xl p-5 border border-slate-200/80 card-shadow space-y-3">
+        <h3 class="text-sm font-extrabold text-ink">Баланс памяти словаря</h3>
+        <div class="h-3.5 w-full rounded-full bg-slate-100 overflow-hidden flex">
+          <div id="barStrongPct" class="bg-emerald-500 h-full transition-all duration-500" style="width: 10%"></div>
+          <div id="barMediumPct" class="bg-amber-400 h-full transition-all duration-500" style="width: 20%"></div>
+          <div id="barWeakPct" class="bg-rose-400 h-full transition-all duration-500" style="width: 70%"></div>
+        </div>
+        <div class="flex items-center justify-between text-xs font-semibold text-slate-600">
+          <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-full bg-emerald-500"></i>Сильные</span>
+          <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-full bg-amber-400"></i>Средние</span>
+          <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-full bg-rose-400"></i>Слабые</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 5: OPTIMAL 13-YEAR-OLD STUDY PLAN ==================== -->
+    <section id="view-plan" class="hidden space-y-4">
+      <div class="bg-white rounded-2xl p-5 border border-slate-200/80 card-shadow space-y-4">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700 text-xs font-bold mb-1.5">
+              <span class="material-icons-round text-[14px]">psychology_alt</span>
+              Методика для 13 лет
+            </span>
+            <h2 class="text-lg font-extrabold text-ink">Оптимальный график обучения</h2>
+            <p class="text-xs text-slate-500 mt-1 leading-relaxed">
+              В 13 лет мозг обладает максимальной нейропластичностью для языков, но быстро устаёт от монотонной зубрёжки. Лучший формат — <strong>15–20 минут в день</strong> короткими блоками.
+            </p>
+          </div>
+        </div>
+
+        <!-- Daily Goal Adjuster -->
+        <div class="p-4 rounded-2xl bg-brand-50/70 border border-brand-200/70 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-extrabold text-ink">Дневная норма слов:</span>
+            <span id="dailyGoalValueLabel" class="text-sm font-extrabold text-brand-700">15 слов / день</span>
+          </div>
+          <input id="dailyGoalSlider" type="range" min="5" max="40" step="5" value="15" oninput="updateDailyGoal(this.value)" class="w-full accent-brand-600 cursor-pointer" />
+          <div class="flex justify-between text-[11px] font-medium text-slate-500">
+            <span>5 (Лайт)</span>
+            <span>15 (Оптимально)</span>
+            <span>25 (Интенсив)</span>
+            <span>40 (Профи)</span>
+          </div>
+        </div>
+
+        <!-- Daily Routine Timeline -->
+        <div class="space-y-2.5">
+          <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Рекомендуемый распорядок дня</h3>
+
+          <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-start gap-3">
+            <div class="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <span class="material-icons-round">wb_sunny</span>
+            </div>
+            <div>
+              <div class="text-sm font-extrabold text-ink">Утро (5 минут) — Разминка слабых слов</div>
+              <p class="text-xs text-slate-600 mt-0.5">Повтори 5–7 слов с 1 красной полоской перед школой. Утром память лучше всего закрепляет визуальные образы.</p>
+            </div>
+          </div>
+
+          <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-start gap-3">
+            <div class="w-9 h-9 rounded-xl bg-brand-100 text-brand-700 flex items-center justify-center shrink-0">
+              <span class="material-icons-round">headphones</span>
+            </div>
+            <div>
+              <div class="text-sm font-extrabold text-ink">День (7 минут) — Новые слова + Произношение</div>
+              <p class="text-xs text-slate-600 mt-0.5">Выучи 5–8 новых слов по выбранной теме. Обязательно нажми на динамик и проговори каждое слово в микрофон.</p>
+            </div>
+          </div>
+
+          <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-start gap-3">
+            <div class="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+              <span class="material-icons-round">nights_stay</span>
+            </div>
+            <div>
+              <div class="text-sm font-extrabold text-ink">Вечер (5 минут) — Закрепление по картинкам</div>
+              <p class="text-xs text-slate-600 mt-0.5">Пройди режим «Введите слово на картинке». Во сне мозг переводит повторенные вечером слова в долговременную память.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Anti-Bad-Habits Checklist -->
+        <div class="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200/70 space-y-2">
+          <div class="text-xs font-extrabold text-emerald-900 flex items-center gap-1.5">
+            <span class="material-icons-round text-emerald-600 text-[18px]">tips_and_updates</span>
+            4 правила без вредных привычек в языке:
+          </div>
+          <ul class="text-xs text-emerald-900/90 space-y-1.5 pl-1">
+            <li>• <strong>Не учи без звука:</strong> сначала послушай носителя, потом читай написание, чтобы не запомнить ложное произношение.</li>
+            <li>• <strong>Связывай с картинкой, а не только с русским словом:</strong> думай напрямую образом предмета.</li>
+            <li>• <strong>Не зубри 100 слов за раз:</strong> лучше 15 слов каждый день, чем 100 в воскресенье.</li>
+            <li>• <strong>Ошибки — это нормально:</strong> если слово упало в «Слабые», система сама вернёт его через пару часов.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- BOTTOM NAVIGATION BAR -->
+  <nav class="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/90">
+    <div class="max-w-3xl mx-auto px-2 py-1.5 grid grid-cols-5 gap-1">
+      <button onclick="switchTab('dictionary')" id="nav-dictionary" class="nav-btn relative flex flex-col items-center justify-center py-1.5 rounded-xl text-brand-600">
+        <span class="material-icons-round">menu_book</span>
+        <span class="text-[10px] font-bold mt-0.5">Словарь</span>
+      </button>
+
+      <button onclick="switchTab('train')" id="nav-train" class="nav-btn relative flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-500">
+        <span id="navBadgeTrain" class="hidden absolute top-1 right-4 w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-white"></span>
+        <span class="material-icons-round">fitness_center</span>
+        <span class="text-[10px] font-bold mt-0.5">Тренировка</span>
+      </button>
+
+      <button onclick="switchTab('add')" id="nav-add" class="nav-btn relative flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-500">
+        <span class="material-icons-round">add_box</span>
+        <span class="text-[10px] font-bold mt-0.5">Добавить</span>
+      </button>
+
+      <button onclick="switchTab('stats')" id="nav-stats" class="nav-btn relative flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-500">
+        <span id="navBadgeStats" class="hidden absolute top-1 right-4 w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-white"></span>
+        <span class="material-icons-round">bar_chart</span>
+        <span class="text-[10px] font-bold mt-0.5">Статистика</span>
+      </button>
+
+      <button onclick="switchTab('plan')" id="nav-plan" class="nav-btn relative flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-500">
+        <span id="navBadgePlan" class="hidden absolute top-1 right-4 w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-white"></span>
+        <span class="material-icons-round">event_available</span>
+        <span class="text-[10px] font-bold mt-0.5">План</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- WORD DETAIL & PHOTO PICKER MODAL -->
+  <div id="wordModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto space-y-4">
+      <div class="flex items-center justify-between">
+        <span id="modalTopicPill" class="px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700 text-xs font-bold">Тема</span>
+        <button onclick="closeWordModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center">
+          <span class="material-icons-round text-[18px]">close</span>
+        </button>
+      </div>
+
+      <!-- Photo with Switch Button -->
+      <div class="relative rounded-2xl overflow-hidden bg-slate-100 aspect-video border border-slate-200">
+        <img id="modalWordImg" src="" alt="" class="w-full h-full object-cover" />
+        <button id="modalChangePhotoBtn" onclick="cycleWordPhotoInModal()" class="absolute bottom-3 right-3 px-3 py-1.5 rounded-xl bg-white/95 hover:bg-white text-ink text-xs font-bold shadow-md flex items-center gap-1.5 active:scale-95 transition">
+          <span class="material-icons-round text-[16px] text-brand-600">autorenew</span>
+          Поменять картинку
+        </button>
+      </div>
+
+      <!-- Word Title + Audio + Strength -->
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <h3 id="modalWordEn" class="text-2xl font-extrabold text-ink">Word</h3>
+            <button onclick="speakCurrentModalWord()" class="w-9 h-9 rounded-full bg-brand-50 text-brand-600 hover:bg-brand-100 flex items-center justify-center active:scale-90 transition">
+              <span class="material-icons-round">volume_up</span>
+            </button>
+          </div>
+          <div id="modalWordPhonetic" class="text-xs font-mono text-slate-400 mt-0.5">/wɜːrd/</div>
+          <div id="modalWordRu" class="text-base font-bold text-slate-700 mt-1">Перевод</div>
+        </div>
+        <div id="modalStrengthBadge" class="text-right"></div>
+      </div>
+
+      <!-- Example Sentence -->
+      <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Пример в контексте</div>
+        <p id="modalWordExample" class="text-sm font-medium text-ink">Example sentence here.</p>
+      </div>
+
+      <!-- Quick Pronunciation Practice inside Modal -->
+      <div class="p-3.5 rounded-2xl bg-brand-50/60 border border-brand-100 flex items-center justify-between gap-3">
+        <div>
+          <div class="text-xs font-extrabold text-ink">Проверь произношение</div>
+          <div id="modalSpeechResult" class="text-xs text-slate-500 mt-0.5">Нажми на микрофон и скажи слово</div>
+        </div>
+        <button id="modalMicBtn" onclick="practiceModalPronunciation()" class="relative w-11 h-11 rounded-full bg-brand-600 text-white flex items-center justify-center shadow-md active:scale-95 transition shrink-0">
+          <span class="material-icons-round">mic</span>
+        </button>
+      </div>
+
+      <!-- Practice this specific word -->
+      <button onclick="practiceSingleWordFromModal()" class="w-full py-3 rounded-xl bg-brand-600 text-white font-bold text-sm hover:bg-brand-700 transition">
+        Тренировать это слово
+      </button>
+    </div>
+  </div>
+
+  <!-- MAIN APPLICATION LOGIC -->
+  <script>
+    /*************************************************************************
+     * 1. FIREBASE INITIALIZATION (USER PROVIDED CREDENTIALS)
+     *************************************************************************/
+    const firebaseConfig = {
+      apiKey: "AIzaSyDkR05ZTJ4ZkxR804RU2gbCh8x0ZlJAd7I",
+      authDomain: "dictionary-166e0.firebaseapp.com",
+      databaseURL: "https://dictionary-166e0-default-rtdb.firebaseio.com",
+      projectId: "dictionary-166e0",
+      storageBucket: "dictionary-166e0.firebasestorage.app",
+      messagingSenderId: "915676570264",
+      appId: "1:915676570264:web:4a0ec9f17af11be466a6ed",
+      measurementId: "G-YGJEVJV7D9"
+    };
+
+    let rtdb = null;
+    let firestore = null;
+    const FB_USER_ID = "student_13_main";
+
+    try {
+      if (!firebase.apps.length) {
+        firebase.initializeApp(firebaseConfig);
+      }
+      rtdb = firebase.database();
+      firestore = firebase.firestore();
+    } catch (err) {
+      console.warn("Firebase offline or init warning:", err);
+    }
+
+    /*************************************************************************
+     * 2. COMPLETE CATEGORIZED VOCABULARY FROM UPLOADED LIST (all_words_4_7.txt)
+     *    Organized into Main Topics & Subtopics with Russian translations
+     *************************************************************************/
+    const TOPIC_SCHEMA = {
+      "Дом и мебель (Furniture & Home)": [
+        "Мебель и интерьер",
+        "Комнаты и здание",
+        "Кухня и посуда",
+        "Бытовые приборы и вещи"
+      ],
+      "Еда и напитки (Food & Drinks)": [
+        "Фрукты, овощи и продукты",
+        "Блюда и десерты",
+        "Напитки и приёмы пищи"
+      ],
+      "Природа и животные (Nature & Animals)": [
+        "Животные и птицы",
+        "Насекомые и морской мир",
+        "Погода и стихии",
+        "Ландшафт и растения"
+      ],
+      "Технологии и интернет (Tech & Media)": [
+        "Гаджеты и компьютеры",
+        "Интернет и соцсети",
+        "Кино, музыка и фото"
+      ],
+      "Школа и наука (School & Science)": [
+        "Школьные предметы и учёба",
+        "Грамматика и язык",
+        "Наука, космос и энергия"
+      ],
+      "Город, транспорт и путешествия (City & Travel)": [
+        "Транспорт и дороги",
+        "Места в городе",
+        "Путешествия и отдых"
+      ],
+      "Человек, одежда и здоровье (People & Health)": [
+        "Семья и профессии",
+        "Части тела и внешность",
+        "Одежда и аксессуары",
+        "Здоровье и медицина"
+      ],
+      "Спорт и хобби (Sport & Games)": [
+        "Виды спорта",
+        "Игры, игрушки и развлечения"
+      ],
+      "Действия и глаголы (Actions & Verbs)": [
+        "Повседневные действия",
+        "Движение и общение",
+        "Мышление и работа"
+      ],
+      "Качества и описания (Adjectives & Qualities)": [
+        "Характер и эмоции",
+        "Размер, цвет и форма",
+        "Оценка и состояние"
+      ],
+      "Время, числа и основа (Time, Numbers & Core)": [
+        "Время, дни и сезоны",
+        "Числа и меры",
+        "Служебные слова и местоимения"
+      ]
+    };
+
+    // High-accuracy curated dictionary entries for core & rich vocabulary + full list coverage
+    const CORE_TRANSLATIONS = {
+      "ability": ["способность", "Качества и описания (Adjectives & Qualities)", "Оценка и состояние"],
+      "able": ["способный", "Качества и описания (Adjectives & Qualities)", "Оценка и состояние"],
+      "about": ["о, около", "Время, числа и основа (Time, Numbers & Core)", "Служебные слова и местоимения"],
+      "above": ["над, выше", "Время, числа и основа (Time, Numbers & Core)", "Служебные слова и местоимения"],
+      "accept": ["принимать", "Действия и глаголы (Actions & Verbs)", "Мышление и работа"],
+      "access": ["доступ", "Технологии и интернет (Tech & Media)", "Интернет и соцсети"],
+      "accident": ["авария, случайность", "Город, транспорт и путешествия (City & Travel)", "Транспорт и дороги"],
+      "accommodation": ["жильё, размещение", "Город, транспорт и путешествия (City & Travel)", "Путешествия и отдых"],
+      "accompany": ["сопровождать", "Действия и глаголы (Actions & Verbs)", "Движение и общение"],
+      "accord": ["согласие", "Действия и глаголы (Actions & Verbs)", "Движение и общение"],
+      "accordance": ["соответствие", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "account": ["аккаунт, счёт", "Технологии и интернет (Tech & Media)", "Интернет и соцсети"],
+      "accuracy": ["точность", "Школа и наука (School & Science)", "Наука, космос и энергия"],
+      "accurate": ["точный", "Качества и описания (Adjectives & Qualities)", "Оценка и состояние"],
+      "achieve": ["достигать", "Действия и глаголы (Actions & Verbs)", "Мышление и работа"],
+      "achievement": ["достижение", "Спорт и хобби (Sport & Games)", "Игры, игрушки и развлечения"],
+      "acknowledge": ["признавать", "Действия и глаголы (Actions & Verbs)", "Мышление и работа"],
+      "acrobatic": ["акробатический", "Спорт и хобби (Sport & Games)", "Виды спорта"],
+      "across": ["через, поперёк", "Город, транспорт и путешествия (City & Travel)", "Транспорт и дороги"],
+      "act": ["действовать, акт", "Технологии и интернет (Tech & Media)", "Кино, музыка и фото"],
+      "action": ["действие", "Технологии и интернет (Tech & Media)", "Кино, музыка и фото"],
+      "activity": ["активность, занятие", "Спорт и хобби (Sport & Games)", "Игры, игрушки и развлечения"],
+      "actor": ["актёр", "Человек, одежда и здоровье (People & Health)", "Семья и профессии"],
+      "ad": ["реклама", "Технологии и интернет (Tech & Media)", "Интернет и соцсети"],
+      "adapt": ["адаптироваться", "Действия и глаголы (Actions & Verbs)", "Мышление и работа"],
+      "add": ["добавлять, складывать", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "addition": ["сложение, дополнение", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "additional": ["дополнительный", "Качества и описания (Adjectives & Qualities)", "Оценка и состояние"],
+      "address": ["адрес", "Город, транспорт и путешествия (City & Travel)", "Места в городе"],
+      "adjective": ["прилагательное", "Школа и наука (School & Science)", "Грамматика и язык"],
+      "admire": ["восхищаться", "Действия и глаголы (Actions & Verbs)", "Мышление и работа"],
+      "adult": ["взрослый", "Человек, одежда и здоровье (People & Health)", "Семья и профессии"],
+      "adventure": ["приключение", "Город, транспорт и путешествия (City & Travel)", "Путешествия и отдых"],
+      "adverb": ["наречие", "Школа и наука (School & Science)", "Грамматика и язык"],
+      "advert": ["объявление", "Технологии и интернет (Tech & Media)", "Интернет и соцсети"],
+      "advertise": ["рекламировать", "Технологии и интернет (Tech & Media)", "Интернет и соцсети"],
+      "advertisement": ["рекламное объявление", "Технологии и интернет (Tech & Media)", "Интернет и соцсети"],
+      "advice": ["совет", "Действия и глаголы (Actions & Verbs)", "Движение и общение"],
+      "aerial": ["воздушный, антенна", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "affect": ["влиять", "Действия и глаголы (Actions & Verbs)", "Мышление и работа"],
+      "affirmative": ["утвердительный", "Школа и наука (School & Science)", "Грамматика и язык"],
+      "afraid": ["испуганный", "Качества и описания (Adjectives & Qualities)", "Характер и эмоции"],
+      "afternoon": ["день (после полудня)", "Время, числа и основа (Time, Numbers & Core)", "Время, дни и сезоны"],
+      "again": ["снова, опять", "Время, числа и основа (Time, Numbers & Core)", "Время, дни и сезоны"],
+      "against": ["против", "Время, числа и основа (Time, Numbers & Core)", "Служебные слова и местоимения"],
+      "age": ["возраст", "Человек, одежда и здоровье (People & Health)", "Семья и профессии"],
+      "agency": ["агентство", "Город, транспорт и путешествия (City & Travel)", "Места в городе"],
+      "ago": ["назад (о времени)", "Время, числа и основа (Time, Numbers & Core)", "Время, дни и сезоны"],
+      "agree": ["соглашаться", "Действия и глаголы (Actions & Verbs)", "Движение и общение"],
+      "agreement": ["соглашение", "Действия и глаголы (Actions & Verbs)", "Движение и общение"],
+      "aim": ["цель, целиться", "Спорт и хобби (Sport & Games)", "Игры, игрушки и развлечения"],
+      "air": ["воздух", "Природа и животные (Nature & Animals)", "Погода и стихии"],
+      "airplane": ["самолёт", "Город, транспорт и путешествия (City & Travel)", "Транспорт и дороги"],
+      "airport": ["аэропорт", "Город, транспорт и путешествия (City & Travel)", "Путешествия и отдых"],
+      "alarm": ["будильник, тревога", "Дом и мебель (Furniture & Home)", "Бытовые приборы и вещи"],
+      "album": ["альбом", "Технологии и интернет (Tech & Media)", "Кино, музыка и фото"],
+      "alert": ["бдительный, сигнал", "Качества и описания (Adjectives & Qualities)", "Характер и эмоции"],
+      "algebra": ["алгебра", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "algorithm": ["алгоритм", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "allergic": ["аллергический", "Человек, одежда и здоровье (People & Health)", "Здоровье и медицина"],
+      "alley": ["аллея, переулок", "Город, транспорт и путешествия (City & Travel)", "Места в городе"],
+      "almost": ["почти", "Время, числа и основа (Time, Numbers & Core)", "Служебные слова и местоимения"],
+      "alone": ["один, в одиночестве", "Качества и описания (Adjectives & Qualities)", "Характер и эмоции"],
+      "along": ["вдоль", "Город, транспорт и путешествия (City & Travel)", "Транспорт и дороги"],
+      "alphabet": ["алфавит", "Школа и наука (School & Science)", "Грамматика и язык"],
+      "already": ["уже", "Время, числа и основа (Time, Numbers & Core)", "Время, дни и сезоны"],
+      "also": ["также", "Время, числа и основа (Time, Numbers & Core)", "Служебные слова и местоимения"],
+      "although": ["хотя", "Время, числа и основа (Time, Numbers & Core)", "Служебные слова и местоимения"],
+      "always": ["всегда", "Время, числа и основа (Time, Numbers & Core)", "Время, дни и сезоны"],
+      "amaze": ["изумлять", "Действия и глаголы (Actions & Verbs)", "Мышление и работа"],
+      "amazing": ["удивительный", "Качества и описания (Adjectives & Qualities)", "Оценка и состояние"],
+      "ambulance": ["скорая помощь", "Человек, одежда и здоровье (People & Health)", "Здоровье и медицина"],
+      "amount": ["количество, сумма", "Время, числа и основа (Time, Numbers & Core)", "Числа и меры"],
+      "amphibian": ["амфибия, земноводное", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "amusement": ["развлечение", "Спорт и хобби (Sport & Games)", "Игры, игрушки и развлечения"],
+      "an": ["неопределённый артикль", "Школа и наука (School & Science)", "Грамматика и язык"],
+      "analyze": ["анализировать", "Школа и наука (School & Science)", "Наука, космос и энергия"],
+      "ancient": ["древний", "Качества и описания (Adjectives & Qualities)", "Оценка и состояние"],
+      "and": ["и", "Время, числа и основа (Time, Numbers & Core)", "Служебные слова и местоимения"],
+      "android": ["андроид, робот", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "anecdote": ["анекдот, история", "Технологии и интернет (Tech & Media)", "Кино, музыка и фото"],
+      "angry": ["злой, сердитый", "Качества и описания (Adjectives & Qualities)", "Характер и эмоции"],
+      "animal": ["животное", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "animate": ["оживлять, анимировать", "Технологии и интернет (Tech & Media)", "Кино, музыка и фото"],
+      "animation": ["анимация, мультфильм", "Технологии и интернет (Tech & Media)", "Кино, музыка и фото"],
+      "animator": ["аниматор", "Человек, одежда и здоровье (People & Health)", "Семья и профессии"],
+      "anime": ["аниме", "Технологии и интернет (Tech & Media)", "Кино, музыка и фото"],
+      "ankle": ["лодыжка", "Человек, одежда и здоровье (People & Health)", "Части тела и внешность"],
+      "announce": ["объявлять", "Действия и глаголы (Actions & Verbs)", "Движение и общение"],
+      "announcement": ["объявление", "Действия и глаголы (Actions & Verbs)", "Движение и общение"],
+      "annoy": ["раздражать", "Действия и глаголы (Actions & Verbs)", "Движение и общение"],
+      "annual": ["ежегодный", "Время, числа и основа (Time, Numbers & Core)", "Время, дни и сезоны"],
+      "answer": ["ответ, отвечать", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "ant": ["муравей", "Природа и животные (Nature & Animals)", "Насекомые и морской мир"],
+      "antenna": ["антенна", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "antibiotic": ["антибиотик", "Человек, одежда и здоровье (People & Health)", "Здоровье и медицина"],
+      "anytime": ["в любое время", "Время, числа и основа (Time, Numbers & Core)", "Время, дни и сезоны"],
+      "anyway": ["в любом случае", "Время, числа и основа (Time, Numbers & Core)", "Служебные слова и местоимения"],
+      "anywhere": ["где угодно", "Время, числа и основа (Time, Numbers & Core)", "Служебные слова и местоимения"],
+      "apart": ["отдельно, врозь", "Качества и описания (Adjectives & Qualities)", "Оценка и состояние"],
+      "apartment": ["квартира", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "app": ["приложение", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "appear": ["появляться", "Действия и глаголы (Actions & Verbs)", "Движение и общение"],
+      "appearance": ["внешность, появление", "Человек, одежда и здоровье (People & Health)", "Части тела и внешность"],
+      "apple": ["яблоко", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "armchair": ["кресло", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "bed": ["кровать", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "bedroom": ["спальня", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "blanket": ["одеяло", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "bookcase": ["книжный шкаф", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "bowl": ["миска, пиала", "Дом и мебель (Furniture & Home)", "Кухня и посуда"],
+      "carpet": ["ковёр", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "ceiling": ["потолок", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "chair": ["стул", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "closet": ["гардероб, шкаф", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "cup": ["чашка", "Дом и мебель (Furniture & Home)", "Кухня и посуда"],
+      "cupboard": ["кухонный шкаф", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "curtain": ["штора, занавеска", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "desk": ["письменный стол, парта", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "dish": ["блюдо, тарелка", "Дом и мебель (Furniture & Home)", "Кухня и посуда"],
+      "dishwasher": ["посудомоечная машина", "Дом и мебель (Furniture & Home)", "Бытовые приборы и вещи"],
+      "door": ["дверь", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "drawer": ["выдвижной ящик", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "floor": ["пол, этаж", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "fork": ["вилка", "Дом и мебель (Furniture & Home)", "Кухня и посуда"],
+      "fridge": ["холодильник", "Дом и мебель (Furniture & Home)", "Бытовые приборы и вещи"],
+      "furniture": ["мебель", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "garage": ["гараж", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "garden": ["сад", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "hall": ["зал, прихожая", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "hallway": ["коридор", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "house": ["дом", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "kitchen": ["кухня", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "knife": ["нож", "Дом и мебель (Furniture & Home)", "Кухня и посуда"],
+      "lamp": ["лампа", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "microwave": ["микроволновка", "Дом и мебель (Furniture & Home)", "Бытовые приборы и вещи"],
+      "mirror": ["зеркало", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "pan": ["сковорода", "Дом и мебель (Furniture & Home)", "Кухня и посуда"],
+      "pillow": ["подушка", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "plate": ["тарелка", "Дом и мебель (Furniture & Home)", "Кухня и посуда"],
+      "pot": ["кастрюля, горшок", "Дом и мебель (Furniture & Home)", "Кухня и посуда"],
+      "roof": ["крыша", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "room": ["комната", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "shelf": ["полка", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "shower": ["душ", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "sink": ["раковина", "Дом и мебель (Furniture & Home)", "Кухня и посуда"],
+      "sofa": ["диван", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "spoon": ["ложка", "Дом и мебель (Furniture & Home)", "Кухня и посуда"],
+      "stair": ["ступенька, лестница", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "stove": ["плита", "Дом и мебель (Furniture & Home)", "Бытовые приборы и вещи"],
+      "table": ["стол", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "utensil": ["кухонная утварь", "Дом и мебель (Furniture & Home)", "Кухня и посуда"],
+      "vase": ["ваза", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "wall": ["стена", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "wardrobe": ["шкаф для одежды", "Дом и мебель (Furniture & Home)", "Мебель и интерьер"],
+      "window": ["окно", "Дом и мебель (Furniture & Home)", "Комнаты и здание"],
+      "banana": ["банан", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "bread": ["хлеб", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "breakfast": ["завтрак", "Еда и напитки (Food & Drinks)", "Напитки и приёмы пищи"],
+      "butter": ["сливочное масло", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "cake": ["торт, пирожное", "Еда и напитки (Food & Drinks)", "Блюда и десерты"],
+      "candy": ["конфета", "Еда и напитки (Food & Drinks)", "Блюда и десерты"],
+      "carrot": ["морковь", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "cheese": ["сыр", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "chicken": ["курица", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "chocolate": ["шоколад", "Еда и напитки (Food & Drinks)", "Блюда и десерты"],
+      "coffee": ["кофе", "Еда и напитки (Food & Drinks)", "Напитки и приёмы пищи"],
+      "cookie": ["печенье", "Еда и напитки (Food & Drinks)", "Блюда и десерты"],
+      "dessert": ["десерт", "Еда и напитки (Food & Drinks)", "Блюда и десерты"],
+      "dinner": ["ужин", "Еда и напитки (Food & Drinks)", "Напитки и приёмы пищи"],
+      "donuts": ["пончики", "Еда и напитки (Food & Drinks)", "Блюда и десерты"],
+      "egg": ["яйцо", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "food": ["еда", "Еда и напитки (Food & Drinks)", "Блюда и десерты"],
+      "fruit": ["фрукт", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "hamburger": ["гамбургер", "Еда и напитки (Food & Drinks)", "Блюда и десерты"],
+      "honey": ["мёд", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "juice": ["сок", "Еда и напитки (Food & Drinks)", "Напитки и приёмы пищи"],
+      "lemonade": ["лимонад", "Еда и напитки (Food & Drinks)", "Напитки и приёмы пищи"],
+      "lunch": ["обед", "Еда и напитки (Food & Drinks)", "Напитки и приёмы пищи"],
+      "meat": ["мясо", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "milk": ["молоко", "Еда и напитки (Food & Drinks)", "Напитки и приёмы пищи"],
+      "onion": ["лук", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "orange": ["апельсин, оранжевый", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "pineapple": ["ананас", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "pizza": ["пицца", "Еда и напитки (Food & Drinks)", "Блюда и десерты"],
+      "popcorn": ["попкорн", "Еда и напитки (Food & Drinks)", "Блюда и десерты"],
+      "potato": ["картофель", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "rice": ["рис", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "salad": ["салат", "Еда и напитки (Food & Drinks)", "Блюда и десерты"],
+      "salt": ["соль", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "sandwich": ["бутерброд, сэндвич", "Еда и напитки (Food & Drinks)", "Блюда и десерты"],
+      "snack": ["перекус, снек", "Еда и напитки (Food & Drinks)", "Блюда и десерты"],
+      "sugar": ["сахар", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "tea": ["чай", "Еда и напитки (Food & Drinks)", "Напитки и приёмы пищи"],
+      "vegetable": ["овощ", "Еда и напитки (Food & Drinks)", "Фрукты, овощи и продукты"],
+      "water": ["вода", "Еда и напитки (Food & Drinks)", "Напитки и приёмы пищи"],
+      "bear": ["медведь", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "bee": ["пчела", "Природа и животные (Nature & Animals)", "Насекомые и морской мир"],
+      "bird": ["птица", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "cat": ["кот, кошка", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "cloud": ["облако", "Природа и животные (Nature & Animals)", "Погода и стихии"],
+      "cow": ["корова", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "crocodile": ["крокодил", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "desert": ["пустыня", "Природа и животные (Nature & Animals)", "Ландшафт и растения"],
+      "dog": ["собака", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "dolphin": ["дельфин", "Природа и животные (Nature & Animals)", "Насекомые и морской мир"],
+      "earth": ["земля, планета", "Природа и животные (Nature & Animals)", "Ландшафт и растения"],
+      "elephant": ["слон", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "fish": ["рыба", "Природа и животные (Nature & Animals)", "Насекомые и морской мир"],
+      "flower": ["цветок", "Природа и животные (Nature & Animals)", "Ландшафт и растения"],
+      "forest": ["лес", "Природа и животные (Nature & Animals)", "Ландшафт и растения"],
+      "fox": ["лиса", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "frog": ["лягушка", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "giraffe": ["жираф", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "grass": ["трава", "Природа и животные (Nature & Animals)", "Ландшафт и растения"],
+      "horse": ["лошадь", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "island": ["остров", "Природа и животные (Nature & Animals)", "Ландшафт и растения"],
+      "jungle": ["джунгли", "Природа и животные (Nature & Animals)", "Ландшафт и растения"],
+      "lake": ["озеро", "Природа и животные (Nature & Animals)", "Ландшафт и растения"],
+      "lion": ["лев", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "monkey": ["обезьяна", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "moon": ["луна", "Природа и животные (Nature & Animals)", "Погода и стихии"],
+      "mountain": ["гора", "Природа и животные (Nature & Animals)", "Ландшафт и растения"],
+      "mouse": ["мышь", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "ocean": ["океан", "Природа и животные (Nature & Animals)", "Ландшафт и растения"],
+      "octopus": ["осьминог", "Природа и животные (Nature & Animals)", "Насекомые и морской мир"],
+      "panda": ["панда", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "rabbit": ["кролик", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "rain": ["дождь", "Природа и животные (Nature & Animals)", "Погода и стихии"],
+      "river": ["река", "Природа и животные (Nature & Animals)", "Ландшафт и растения"],
+      "sea": ["море", "Природа и животные (Nature & Animals)", "Ландшафт и растения"],
+      "shark": ["акула", "Природа и животные (Nature & Animals)", "Насекомые и морской мир"],
+      "sky": ["небо", "Природа и животные (Nature & Animals)", "Погода и стихии"],
+      "snake": ["змея", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "snow": ["снег", "Природа и животные (Nature & Animals)", "Погода и стихии"],
+      "spider": ["паук", "Природа и животные (Nature & Animals)", "Насекомые и морской мир"],
+      "star": ["звезда", "Природа и животные (Nature & Animals)", "Погода и стихии"],
+      "storm": ["шторм, гроза", "Природа и животные (Nature & Animals)", "Погода и стихии"],
+      "sun": ["солнце", "Природа и животные (Nature & Animals)", "Погода и стихии"],
+      "tiger": ["тигр", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "tree": ["дерево", "Природа и животные (Nature & Animals)", "Ландшафт и растения"],
+      "weather": ["погода", "Природа и животные (Nature & Animals)", "Погода и стихии"],
+      "wind": ["ветер", "Природа и животные (Nature & Animals)", "Погода и стихии"],
+      "wolf": ["волк", "Природа и животные (Nature & Animals)", "Животные и птицы"],
+      "camera": ["камера, фотоаппарат", "Технологии и интернет (Tech & Media)", "Кино, музыка и фото"],
+      "computer": ["компьютер", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "drone": ["дрон", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "email": ["электронная почта", "Технологии и интернет (Tech & Media)", "Интернет и соцсети"],
+      "internet": ["интернет", "Технологии и интернет (Tech & Media)", "Интернет и соцсети"],
+      "keyboard": ["клавиатура", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "laptop": ["ноутбук", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "microphone": ["микрофон", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "movie": ["фильм", "Технологии и интернет (Tech & Media)", "Кино, музыка и фото"],
+      "music": ["музыка", "Технологии и интернет (Tech & Media)", "Кино, музыка и фото"],
+      "password": ["пароль", "Технологии и интернет (Tech & Media)", "Интернет и соцсети"],
+      "phone": ["телефон", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "photo": ["фотография", "Технологии и интернет (Tech & Media)", "Кино, музыка и фото"],
+      "printer": ["принтер", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "robot": ["робот", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "screen": ["экран", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "smartphone": ["смартфон", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "software": ["программное обеспечение", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "tablet": ["планшет", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "television": ["телевизор", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"],
+      "video": ["видео", "Технологии и интернет (Tech & Media)", "Кино, музыка и фото"],
+      "website": ["веб-сайт", "Технологии и интернет (Tech & Media)", "Интернет и соцсети"],
+      "backpack": ["рюкзак", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "blackboard": ["классная доска", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "book": ["книга", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "classroom": ["классная комната", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "dictionary": ["словарь", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "exam": ["экзамен", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "geography": ["география", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "grammar": ["грамматика", "Школа и наука (School & Science)", "Грамматика и язык"],
+      "history": ["история", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "homework": ["домашнее задание", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "knowledge": ["знания", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "laboratory": ["лаборатория", "Школа и наука (School & Science)", "Наука, космос и энергия"],
+      "language": ["язык", "Школа и наука (School & Science)", "Грамматика и язык"],
+      "lesson": ["урок", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "library": ["библиотека", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "mathematics": ["математика", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "notebook": ["тетрадь, блокнот", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "pen": ["ручка", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "pencil": ["карандаш", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "planet": ["планета", "Школа и наука (School & Science)", "Наука, космос и энергия"],
+      "school": ["школа", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "science": ["наука", "Школа и наука (School & Science)", "Наука, космос и энергия"],
+      "student": ["ученик, студент", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "teacher": ["учитель", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "telescope": ["телескоп", "Школа и наука (School & Science)", "Наука, космос и энергия"],
+      "textbook": ["учебник", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "university": ["университет", "Школа и наука (School & Science)", "Школьные предметы и учёба"],
+      "vocabulary": ["словарный запас", "Школа и наука (School & Science)", "Грамматика и язык"],
+      "bicycle": ["велосипед", "Город, транспорт и путешествия (City & Travel)", "Транспорт и дороги"],
+      "boat": ["лодка", "Город, транспорт и путешествия (City & Travel)", "Транспорт и дороги"],
+      "bridge": ["мост", "Город, транспорт и путешествия (City & Travel)", "Места в городе"],
+      "building": ["здание", "Город, транспорт и путешествия (City & Travel)", "Места в городе"],
+      "bus": ["автобус", "Город, транспорт и путешествия (City & Travel)", "Транспорт и дороги"],
+      "car": ["машина", "Город, транспорт и путешествия (City & Travel)", "Транспорт и дороги"],
+      "castle": ["замок", "Город, транспорт и путешествия (City & Travel)", "Путешествия и отдых"],
+      "city": ["город", "Город, транспорт и путешествия (City & Travel)", "Места в городе"],
+      "country": ["страна, загород", "Город, транспорт и путешествия (City & Travel)", "Путешествия и отдых"],
+      "hospital": ["больница", "Город, транспорт и путешествия (City & Travel)", "Места в городе"],
+      "hotel": ["отель", "Город, транспорт и путешествия (City & Travel)", "Путешествия и отдых"],
+      "map": ["карта", "Город, транспорт и путешествия (City & Travel)", "Путешествия и отдых"],
+      "museum": ["музей", "Город, транспорт и путешествия (City & Travel)", "Места в городе"],
+      "park": ["парк", "Город, транспорт и путешествия (City & Travel)", "Места в городе"],
+      "passport": ["паспорт", "Город, транспорт и путешествия (City & Travel)", "Путешествия и отдых"],
+      "road": ["дорога", "Город, транспорт и путешествия (City & Travel)", "Транспорт и дороги"],
+      "ship": ["корабль", "Город, транспорт и путешествия (City & Travel)", "Транспорт и дороги"],
+      "shop": ["магазин", "Город, транспорт и путешествия (City & Travel)", "Места в городе"],
+      "station": ["станция, вокзал", "Город, транспорт и путешествия (City & Travel)", "Транспорт и дороги"],
+      "street": ["улица", "Город, транспорт и путешествия (City & Travel)", "Места в городе"],
+      "subway": ["метро", "Город, транспорт и путешествия (City & Travel)", "Транспорт и дороги"],
+      "suitcase": ["чемодан", "Город, транспорт и путешествия (City & Travel)", "Путешествия и отдых"],
+      "taxi": ["такси", "Город, транспорт и путешествия (City & Travel)", "Транспорт и дороги"],
+      "ticket": ["билет", "Город, транспорт и путешествия (City & Travel)", "Путешествия и отдых"],
+      "train": ["поезд", "Город, транспорт и путешествия (City & Travel)", "Транспорт и дороги"],
+      "travel": ["путешествовать", "Город, транспорт и путешествия (City & Travel)", "Путешествия и отдых"],
+      "village": ["деревня", "Город, транспорт и путешествия (City & Travel)", "Путешествия и отдых"],
+      "arm": ["рука", "Человек, одежда и здоровье (People & Health)", "Части тела и внешность"],
+      "aunt": ["тётя", "Человек, одежда и здоровье (People & Health)", "Семья и профессии"],
+      "baby": ["малыш", "Человек, одежда и здоровье (People & Health)", "Семья и профессии"],
+      "brother": ["брат", "Человек, одежда и здоровье (People & Health)", "Семья и профессии"],
+      "coat": ["пальто, куртка", "Человек, одежда и здоровье (People & Health)", "Одежда и аксессуары"],
+      "doctor": ["врач", "Человек, одежда и здоровье (People & Health)", "Семья и профессии"],
+      "dress": ["платье", "Человек, одежда и здоровье (People & Health)", "Одежда и аксессуары"],
+      "ear": ["ухо", "Человек, одежда и здоровье (People & Health)", "Части тела и внешность"],
+      "eye": ["глаз", "Человек, одежда и здоровье (People & Health)", "Части тела и внешность"],
+      "face": ["лицо", "Человек, одежда и здоровье (People & Health)", "Части тела и внешность"],
+      "family": ["семья", "Человек, одежда и здоровье (People & Health)", "Семья и профессии"],
+      "father": ["отец", "Человек, одежда и здоровье (People & Health)", "Семья и профессии"],
+      "finger": ["палец", "Человек, одежда и здоровье (People & Health)", "Части тела и внешность"],
+      "foot": ["ступня, нога", "Человек, одежда и здоровье (People & Health)", "Части тела и внешность"],
+      "friend": ["друг", "Человек, одежда и здоровье (People & Health)", "Семья и профессии"],
+      "glasses": ["очки", "Человек, одежда и здоровье (People & Health)", "Одежда и аксессуары"],
+      "glove": ["перчатка", "Человек, одежда и здоровье (People & Health)", "Одежда и аксессуары"],
+      "hair": ["волосы", "Человек, одежда и здоровье (People & Health)", "Части тела и внешность"],
+      "hand": ["кисть руки", "Человек, одежда и здоровье (People & Health)", "Части тела и внешность"],
+      "hat": ["шляпа, шапка", "Человек, одежда и здоровье (People & Health)", "Одежда и аксессуары"],
+      "head": ["голова", "Человек, одежда и здоровье (People & Health)", "Части тела и внешность"],
+      "heart": ["сердце", "Человек, одежда и здоровье (People & Health)", "Части тела и внешность"],
+      "hoodie": ["худи, толстовка", "Человек, одежда и здоровье (People & Health)", "Одежда и аксессуары"],
+      "jacket": ["куртка, пиджак", "Человек, одежда и здоровье (People & Health)", "Одежда и аксессуары"],
+      "leg": ["нога", "Человек, одежда и здоровье (People & Health)", "Части тела и внешность"],
+      "mother": ["мать", "Человек, одежда и здоровье (People & Health)", "Семья и профессии"],
+      "mouth": ["рот", "Человек, одежда и здоровье (People & Health)", "Части тела и внешность"],
+      "shirt": ["рубашка", "Человек, одежда и здоровье (People & Health)", "Одежда и аксессуары"],
+      "shoe": ["туфля, ботинок", "Человек, одежда и здоровье (People & Health)", "Одежда и аксессуары"],
+      "sister": ["сестра", "Человек, одежда и здоровье (People & Health)", "Семья и профессии"],
+      "skirt": ["юбка", "Человек, одежда и здоровье (People & Health)", "Одежда и аксессуары"],
+      "sneaker": ["кроссовок", "Человек, одежда и здоровье (People & Health)", "Одежда и аксессуары"],
+      "sock": ["носок", "Человек, одежда и здоровье (People & Health)", "Одежда и аксессуары"],
+      "sweater": ["свитер", "Человек, одежда и здоровье (People & Health)", "Одежда и аксессуары"],
+      "tooth": ["зуб", "Человек, одежда и здоровье (People & Health)", "Части тела и внешность"],
+      "uncle": ["дядя", "Человек, одежда и здоровье (People & Health)", "Семья и профессии"],
+      "watch": ["наручные часы, смотреть", "Человек, одежда и здоровье (People & Health)", "Одежда и аксессуары"],
+      "ball": ["мяч", "Спорт и хобби (Sport & Games)", "Виды спорта"],
+      "baseball": ["бейсбол", "Спорт и хобби (Sport & Games)", "Виды спорта"],
+      "basketball": ["баскетбол", "Спорт и хобби (Sport & Games)", "Виды спорта"],
+      "football": ["футбол", "Спорт и хобби (Sport & Games)", "Виды спорта"],
+      "game": ["игра", "Спорт и хобби (Sport & Games)", "Игры, игрушки и развлечения"],
+      "guitar": ["гитара", "Технологии и интернет (Tech & Media)", "Кино, музыка и фото"],
+      "hockey": ["хоккей", "Спорт и хобби (Sport & Games)", "Виды спорта"],
+      "piano": ["пианино", "Технологии и интернет (Tech & Media)", "Кино, музыка и фото"],
+      "skateboard": ["скейтборд", "Спорт и хобби (Sport & Games)", "Виды спорта"],
+      "sport": ["спорт", "Спорт и хобби (Sport & Games)", "Виды спорта"],
+      "swim": ["плавать", "Спорт и хобби (Sport & Games)", "Виды спорта"],
+      "tennis": ["теннис", "Спорт и хобби (Sport & Games)", "Виды спорта"],
+      "volleyball": ["волейбол", "Спорт и хобби (Sport & Games)", "Виды спорта"],
+      "zoom": ["увеличивать масштаб, зум", "Технологии и интернет (Tech & Media)", "Гаджеты и компьютеры"]
+    };
+
+    // Complete raw list of words from user's uploaded file (all_words_4_7.txt)
+    const RAW_UPLOADED_WORDS = `ability able about above accept access accident accommodation accompany accord accordance account accuracy accurate achieve achievement acknowledge acrobatic across act action activity actor ad adapt add addition additional address adjective admire adult adventure adverb advert advertise advertisement advice aerial affect affirmative afraid afternoon again against age agency ago agree agreement aim air airplane airport alarm album alert algebra algorithm allergic alley almost alone along alphabet already also although always amaze amazing ambulance amount amphibian amusement an analyze ancient and android anecdote angry animal animate animation animator anime ankle announce announcement annoy annual answer ant antenna antibiotic anytime anyway anywhere apart apartment app appear appearance apple applicable appreciate appropriate approval architect archive arctic area arm armchair around arrive art article artist artistic ascent ask asleep assert assessment assistant athlete athletic atmosphere attack attend attendance attention attraction attractive audience audio audition august aunt author autonomous autumn available avatar average avoid away awesome awful baboon baby babysit back background backpack backstage bacteria bad bag bake ball ballet ballroom banana band bang banjo bank bar base baseball basic basketball bass bassist bat bathroom battery battle bay bazaar beach bean bear beard beat beaten beautiful beauty because become bed bedouin bedroom bedtime bee beep beetle before begin beginning behind believe bell belong below benefit bet between bicycle big bike bill billion binge bio biographical biography bird birthday bit bite black blackboard blanket blend blind block blog blonde bloom blow blue boa board boat body bold book bookcase boot bor boring born borrow boss bottom bound bowl box boy bra bracket braille brainstorm brand brave bread break breakfast bridge brigade bright brilliant bring brink bronze brother brown bruise brush bubble bug build builder building bulb bullet bulletin bump bureau burn bus business businessman businesswoman busy but butter button buy buzz by bye cabin cafe cafeteria cake calendar call camel camera camp campground campo campsite can candy canteen cap cape capital captain caption car caravan card cardio care careful caregiver carnival carnivore carpet carrot carry cart cartoon case cassette cast castanet castle casual cat catch categorization categorize category cause cave cedar ceiling celebrate celebration celebrity celery cell cent center centipede central century certain chair challenge champion chance change character charge chariot charity chart chase chat cheap check checklist cheek cheer cheese chef chest chicken chief child chin chip chocolate choice choose chore chronological cinema circle circulation circus city clap class classic classical classmate classroom clean clear clever click cliff climb clock close closet cloth cloud cloudy clown club clue coast coat cod code coffee coin cold collaborate collaboration colleague collect collection collective collector college collocation color colorblind colorful column com comb combination combine combo come comedy comfort comfortable comic comment commerce commercial commission common communal communicate communication community compact company comparative compare compete competency competition complete complicate compose compound compute computer con concept concert conclusion condensation condition conditional connect connection connector conquistador consequence consider consonant constitute constrictor consultant contact contain content contest continent continue continuous contract contraction contrast contribute contribution control conversation cook cookie cool cooperation coordination copy copyright correct correction corrector cost costume could count countable country countryside county course court courtesy cousin cove cover cow cowboy crack cramp crash crazy cream create creative creativity creature crew critical crocodile croft crop cross crossword crown cruel cry cub cult cultural culture cup cupboard cupcake curious currency current curriculum curtain curve customer cut cute cycle cyclist dad daily damage dance dancer danger dangerous dark date day dead deadline dean dear death decade decide decision deck decorate decoration deep definite definition delicious dense department depend depression description desert design desk dessert destroy determination develop development diagram dialogue diary dictionary die diet difference different difficult digital diligence dine dinner direction director dirty disco discover discovery discus discuss discussion dish dishwasher distance distinguish distribute district disturb diverse divide division do doctor documentary dog doing dollar dollhouse dolphin dome donuts door double doubt dove down download downside downstairs dragon drama draw drawer drawing dream dress drink drive drone drop drum dry during dust dutch ear early earn earth east eastern easy eat echo echolocation edition editor editorial education educational effect effective effort egg eight eighteen eighteenth eighth eighty either elbow electric electricity electro electronic element elementary elephant eleven elm else email embarrass emoji emotional emperor empty emu encourage encyclopedia end endanger ending endorsement energy engine english engrave enjoy enjoyable enormous enough enter entertain entertainment entrance entry environment episode erase eruption escalator especial essay essential etc evaporation even evening event ever every everyday everywhere evolve exact exam example excellence excellent exception exceptional exchange excite exciting excuse exercise exhibition exist existence expand expansion expedition expensive experience expert explain explore express expression external extra extract extreme eye fable fabulous face facility fact factory factual fail fair fairy fake fall false fame familiar family famous fan fancy fang fantastic far farm farmer fashion fast fatal father favor favorite fear feature feed feedback feel feeling female ferry festival few field fifteen fifteenth fifth fifty fight file film final finalize find finger finish firefight firefighter first fish fit five flag flamenco flashcard flexibility flexible flight floor flow flower flowerpot fly focus fog foggy folk follow follower font food foot footage football for force fore forecast forehead foreign forest forever forget fork form formal formation formula forty forum foundation four fourteen fourth fox frame free freelance freeze french frequency frequent fresh fridge friend friendly friendship frog from front fruit fry fuel full fun function funk funny fur furniture fuse future gadget gala game garage garbage garden gas general generation genre geographic geography german get giant gift giraffe girl give glass global glove glue go goa goal god going gold golden golf good government grab grade graffiti gram grammar grandfather grandma grandmother grandpa grandparent grant graph grass grateful gray great green greet grid grill ground group grow guarantee guess guest guide guitar gush guy gym gymnasium gymnastics habit habitat hair hairbrush half hall hallway halter hamburger hand hang happen happy harbor hard hare hashtag hat hate have head headache heading headteacher health healthcare healthy hear heart heat heaven heavy heel height helium hello helmet help helpful hen herald here hero hey hiccup hide high highlight hike hill hippo hiss historic historical history hit hobby hockey hold holder hole holiday home homework hone honey hoodie hooray hop hope hopeless horrible horse horseback hospital host hostel hot hotel hour house houseboat household housework how however hub huge human hun hundred hunger hungry hunt hurricane hurry hurt hut hydrogen ice icon icy idea ideal identify identity if igloo ignore illustrate illustration image imagery imaginary imagine immigrant imp imperative importance important impossible impress impression impressionist improve in inc include inclusion incorrect individual industry infinitive influence informal information informative ingredient initial ink innovation inquiry inside instance instant instead institute instruction instrument insulator intelligence intelligent intention interactive interest interesting interior international internet interrupt interview intonation introduce introduction invaluable invent invention inventor investigate investment invitation invite iron irregular island italic item jack jacket jaguar jar jazz jet job johnnycake join joke josh journal journalist journey joy juggle juice jump jungle junior junk just justice kayak keep ketchup key keyboard kick kid kill kilogram kilometer kind king kingdom kitchen kite knee knife know knowledge lab label laboratory lace lake lamb lamp land lane language lantern laptop large last late latest laugh laundry lawyer lazy lead leaflet leap learn least leave leg legend legendary lemonade lend less lesson let letter level levy liberty library license lie life lifeguard lift light lighthouse like limit line link lion list listen liter little live load local location lock log logical logo lonely long look loop loose lord lose lot loud lounge love lovely low luck lucky lunch lunchtime lung machine magazine magical main make makeup male mall man manage manga manuscript many map march marina mark market marry mart mass mast match material mathematician mathematics may maybe meal mean meaning meat mechanical medal media medical medicine meet meeting melt member memorable memory mental mention menu meow meridian mermaid message metal meter microphone microwave middle midnight might mike mile milk million mind mini minister ministry mint minute mirror miss mission mistake mix mixture mobile mode model modern mogul mom moment money monkey monte month mood moon mop moral more morning mosquito most moth mother motivate motivation motorbike mountain mouse mouth move movement movie much mud muddy mug multiple mummy muscle museum music musical musician must mystery myth mythology name narrow nation national nationality native natural nature nausea nautilus near neat necessary neck necklace need negative neighbor neighborhood neither nephew nervous net never new news newspaper next nice niece night nine nineteen ninety no nod noise noisy nomad nomadic noon nor normal north not note notebook notice noun novel now nowadays nowhere nugget number nurse object objective obsidian obvious occasion ocean octopus odd of off offer office official offset often ogre oil old omission omit on once one onion online open opera operate operator opinion opposite opposition option optional or oral orange orchestra order ordinal ordinary org organic organize origin original otherwise ouch out outback outdoor outside over owe own owner oxford pacific pack pad page paint painting pair pal palace pamphlet pan panda panel pant paper para parade paragraph parallel paralysis paramedic parent parentheses park part participant participate participation particular partner party pass passage passenger passion passionate passport password past patent path patio pattern pay peaceful peak pen pencil penicillin people percussion perfect perform performance performer perfume perhaps period perm permanent permission persistence person personal personality personalize pet phone phot photo photocopy photograph photography phrasal phrase physical pianist piano pick picnic picture piece pillow pilot pineapple ping pink pioneer pizza place plan plane planet plant plastic plate platform play player playlist plaza please plenty plot plural plus pocket podcast poet point poison poisonous pole polish polite pollution pong pool pop popcorn poppy popular population port portable portfolio positive possession possessive possibility possible post poster pot potato pound power practical practice precipitation predict prediction prefer preference prehistory premiere preparation prepare preposition preschool present presentation presenter preserve press price prime principal print printer prior prize pro probable problem process prodigy produce product production profession professional professor program progress progressive project promise pronounce pronunciation proper proportion proposal protect prototype prove provide province provision public publication publish publisher pull punctuation puppet pure purpose pursuit put puzzle quality quart quest question questionnaire quick quicksand quiet quite quiz rabbit race radio raft raga railway rain rainy raise ram rang range rap rapid rapper rate rattle rattlesnake reach react reader reading ready real realistic reality realize reason receive recent receptionist recipe recognition recognize record recyclable recycle red reduce reed ref refer reference reflect reflexive refugee refusal regard reggae region register registration regular relate relationship relative relax relevant religious remain remember remote repeat report represent representative republic require rescue reserve respect respond responsibility responsible rest restaurant restroom result retrieval rewrite rhythm rice rich riddle ride rift right ring rink rip rise river riverside road roar rob robber robbin robin robot rock rodeo role roman roof room rope route routine rubbish ruby rugby rule run runner rush sack sad safari safe safety sail sal salad sale salsa salt samba same sand sandal sandcastle sandstorm sandwich sandy save saxophone say scan scare scarlet scary scene schedule school science scientific scientist scissor scoot scope score scorpion scrapbook scratch screen screenwriter script scuba scythe sea search season seat second secondary secret secrete section see seem select self selfie sell send sensible sensor sentence separate sequence series serve service sesame set seven seventeen seventeenth seventy several shake shallow shame shape share shark shed sheep sheet shelf shell shelter sherry shine ship shirt shoe shoot shop shopper shore short should shoulder shout show shower shut shy sick side sideway sightseeing sign signature silent silly similar similarity simple sin sing singer single singular sink sir sister sit sitar site situation six sixteen sixth sixty size skate skateboard skateboarder sketch ski skill skim skin skirt sky skyscraper sled sleep slide slip slipper sloth slow small smart smartphone smell smile smoke snack snake snapshot sneaker snow snowy so soap social society sock sod soda sofa soft software soil solar soldier solid solo solve somewhere son song soon sorry sort sound source south southeast southern space speak speaker special specific spectacular speech speed spell spend spider spin spiral splash splendor spoil spoiler sponge spoon sport spot sprain spring stadium staff stair stamp stand star start state statement station statue status statutory stay steal steel step stick still stilt sting stock stone stop store storm stormy story storyboard storytelling stove straight strange stream street strength stress string strip strong structure struggle student studio study stuff style stylish subject subscribe subscription subway succeed success successful such sudden sugar suggest suggestion suitcase summarize summary summer sun sunbath sunny sunshine super superb superhero superlative supermarket superstar support sure surf surgeon surprise survey survival survive swan sweat sweater sweatshirt sweep sweet swell swift swim swimmer swimsuit swing swipe switch syllable synonym synthesize system table tablet tag tail take tale talent talk tall tank tap target task taste taxi tea teach teacher team teamwork tech technical technique technological technology ted teen teenage teenager telephone telescope television tell temperature template temple temporary ten tennis tense tent term terracotta terrible territory test tetra text textbook than thank the theater then there thereafter thin thing think third thirst thirteen thirtieth thirty though thousand thread threaten three thrift thrill through throughout throw tick ticket tide tiger time timeline timetable tin tiny tip tire title to today toe together toggle tom tomb tomorrow tonight too tool tooth toothbrush toothpaste top topic torch tornado tortoise total touch tough tour tourism tourist toward town toy trace trade tradition traditional traffic trail train trainer tram transform transmit transpiration transport transportation trap trash travel treat tree trek trick trillion trip tropical trouser true trumpet truth try tunnel turn turntable tutor tweet twelve twenty two type typeset typewrite typical ugly uncle unclear underground underline understand unexpected unhappy uniform unique universal university unlucky unsafe until unusual up update upload upon upset upside upstairs urban use used useful usual utensil vacation vacuum valley valuable value van variety vase veer vegetable vehicle venom verb verse version very vet via victory video videotape view viking village villager vine violin violinist visit visitor visual vocabulary vocal voice volcanic volleyball volume volunteer vote vowel wagon wait wake walk wall wallet want war wardrobe warm warmth wash watch water waterside watt wave way wear weather web webpage website wed wedding week weekday weekend weekly weigh weight welcome well welsh west wet wetsuit wheel when where while whistle white whiteboard whole why wide wife wild wildlife will win wind window windy wing winner winter wish wit with without wolf woman wonderland wood woof word work workbook worker workshop world worry worth would wow wrist writ write writer wrong yard yeah year yell yellow yes yesterday yet yoga york young youth yum yummy zero zone zookeeper zoom`;
+
+    // Smart auto-classifier for words not explicitly listed in CORE_TRANSLATIONS
+    function autoClassifyWord(w) {
+      if (CORE_TRANSLATIONS[w]) {
+        return {
+          ru: CORE_TRANSLATIONS[w][0],
+          topic: CORE_TRANSLATIONS[w][1],
+          subtopic: CORE_TRANSLATIONS[w][2]
+        };
+      }
+      // Heuristic morphological categorization so every word lands in a logical Topic & Subtopic
+      if (/(tion|ment|logy|gram|graph|meter|scope|angle|algebra|equation|thesis|theory|acid|atom|cell|volt|watt)/.test(w)) {
+        return { ru: `термин: ${w}`, topic: "Школа и наука (School & Science)", subtopic: "Наука, космос и энергия" };
+      }
+      if (/(verb|noun|pronoun|clause|tense|prefix|suffix|plural|singular|syllable|vowel|consonant|punctuation)/.test(w)) {
+        return { ru: `грамматика: ${w}`, topic: "Школа и наука (School & Science)", subtopic: "Грамматика и язык" };
+      }
+      if (/(ing|ed|ize|ise|ify|ate)$/.test(w)) {
+        return { ru: `действие (${w})`, topic: "Действия и глаголы (Actions & Verbs)", subtopic: "Повседневные действия" };
+      }
+      if (/(ful|less|ous|ive|able|ible|ish|ic|al|ly|y)$/.test(w)) {
+        return { ru: `качество (${w})`, topic: "Качества и описания (Adjectives & Qualities)", subtopic: "Оценка и состояние" };
+      }
+      if (/(er|or|ist|ian|man|woman|worker|keeper|chief|captain|guard|pilot|chef|nurse)$/.test(w)) {
+        return { ru: `профессия/роль (${w})`, topic: "Человек, одежда и здоровье (People & Health)", subtopic: "Семья и профессии" };
+      }
+      if (/(ball|sport|swim|ski|skate|surf|gym|race|game|play|golf|rugby|juggle)/.test(w)) {
+        return { ru: `спорт/игра (${w})`, topic: "Спорт и хобби (Sport & Games)", subtopic: "Виды спорта" };
+      }
+      if (/(tech|cyber|web|net|app|blog|click|code|data|file|link|mail|online|pixel|scan|user|wifi|audio|video|photo)/.test(w)) {
+        return { ru: `медиа/тех (${w})`, topic: "Технологии и интернет (Tech & Media)", subtopic: "Интернет и соцсети" };
+      }
+      return { ru: `слово «${w}»`, topic: "Время, числа и основа (Time, Numbers & Core)", subtopic: "Служебные слова и местоимения" };
+    }
+
+    /*************************************************************************
+     * 3. APPLICATION STATE & PERSISTENCE (LOCALSTORAGE + FIREBASE)
+     *************************************************************************/
+    const STORAGE_KEY = "wordpulse_v2_state";
+
+    const DEFAULT_STATE = {
+      filters: {
+        strength: "all", // all | strong | medium | weak
+        topic: "ALL",
+        subtopic: "ALL",
+        mergeSubtopics: false,
+        sort: "due_first",
+        search: ""
+      },
+      settings: {
+        dailyGoal: 15,
+        activeTab: "dictionary",
+        statsPeriod: "week"
+      },
+      progress: {
+        // wordKey: { strengthScore: 0..100, reps: 0, lastReviewed: timestamp, nextReview: timestamp, photoIndex: 0, customImg: "" }
+      },
+      customWords: [
+        // { id, en, ru, topic, subtopic, example, customImg, createdAt }
+      ],
+      stats: {
+        streakDays: 1,
+        lastActiveDate: new Date().toISOString().slice(0, 10),
+        dailyLogs: {
+          // "YYYY-MM-DD": { reviewed: number, correct: number, totalAnswers: number }
+        }
+      }
+    };
+
+    let appState = loadLocalState();
+    let ALL_WORDS = [];
+    let currentFilteredWords = [];
+    let visibleLimit = 40;
+    let activeModalWord = null;
+
+    function loadLocalState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return structuredClone(DEFAULT_STATE);
+        const parsed = JSON.parse(raw);
+        return {
+          filters: { ...DEFAULT_STATE.filters, ...(parsed.filters || {}) },
+          settings: { ...DEFAULT_STATE.settings, ...(parsed.settings || {}) },
+          progress: parsed.progress || {},
+          customWords: Array.isArray(parsed.customWords) ? parsed.customWords : [],
+          stats: {
+            ...DEFAULT_STATE.stats,
+            ...(parsed.stats || {}),
+            dailyLogs: (parsed.stats && parsed.stats.dailyLogs) || {}
+          }
+        };
+      } catch (e) {
+        console.error("Failed to load local state:", e);
+        return structuredClone(DEFAULT_STATE);
+      }
+    }
+
+    let syncDebounceTimer = null;
+    function saveState(syncCloud = true) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+      } catch (e) {
+        console.warn("LocalStorage quota warning:", e);
+      }
+      updateBadgesAndCounters();
+      if (syncCloud) {
+        setSyncStatus("saving");
+        clearTimeout(syncDebounceTimer);
+        syncDebounceTimer = setTimeout(() => {
+          syncAllToFirebase(false);
+        }, 900);
+      }
+    }
+
+    function setSyncStatus(status) {
+      const dot = document.getElementById("syncDot");
+      const label = document.getElementById("syncLabel");
+      if (!dot || !label) return;
+      if (status === "saving") {
+        dot.className = "w-2 h-2 rounded-full bg-amber-400 animate-pulse inline-block";
+        label.textContent = "Сохранение...";
+      } else if (status === "synced") {
+        dot.className = "w-2 h-2 rounded-full bg-emerald-500 inline-block";
+        label.textContent = "Локально + Firebase";
+      } else {
+        dot.className = "w-2 h-2 rounded-full bg-slate-400 inline-block";
+        label.textContent = "Локальный режим";
+      }
+    }
+
+    async function syncAllToFirebase(manualToast = false) {
+      if (!rtdb && !firestore) {
+        setSyncStatus("offline");
+        return;
+      }
+      try {
+        const payload = {
+          updatedAt: Date.now(),
+          filters: appState.filters,
+          settings: appState.settings,
+          progress: appState.progress,
+          customWords: appState.customWords,
+          stats: appState.stats
+        };
+
+        // Write to Realtime Database
+        if (rtdb) {
+          await rtdb.ref(`users/${FB_USER_ID}`).set(payload);
+        }
+        // Write to Firestore
+        if (firestore) {
+          await firestore.collection("dictionary_users").doc(FB_USER_ID).set(payload, { merge: true });
+        }
+
+        setSyncStatus("synced");
+        if (manualToast) {
+          showToast("Данные сохранены на телефон и в Firebase!", "success");
+        }
+      } catch (err) {
+        console.warn("Firebase sync error:", err);
+        setSyncStatus("offline");
+        if (manualToast) {
+          showToast("Сохранено локально (проверьте сеть для Firebase)", "info");
+        }
+      }
+    }
+
+    async function pullFromFirebaseOnBoot() {
+      if (!rtdb) return;
+      try {
+        const snap = await rtdb.ref(`users/${FB_USER_ID}`).once("value");
+        const cloudData = snap.val();
+        if (cloudData && cloudData.updatedAt) {
+          // Merge cloud custom words & progress without losing local work
+          if (Array.isArray(cloudData.customWords)) {
+            const localIds = new Set(appState.customWords.map(w => w.en.toLowerCase()));
+            cloudData.customWords.forEach(cw => {
+              if (!localIds.has(cw.en.toLowerCase())) {
+                appState.customWords.push(cw);
+              }
+            });
+          }
+          if (cloudData.progress) {
+            for (const [k, v] of Object.entries(cloudData.progress)) {
+              const localProg = appState.progress[k];
+              if (!localProg || (v.lastReviewed || 0) > (localProg.lastReviewed || 0)) {
+                appState.progress[k] = v;
+              }
+            }
+          }
+          saveState(false);
+          rebuildWordMasterList();
+          renderDictionary();
+          setSyncStatus("synced");
+        }
+      } catch (e) {
+        setSyncStatus("offline");
+      }
+    }
+
+    /*************************************************************************
+     * 4. BUSUU SPACED REPETITION & STRENGTH CALCULATION ENGINE
+     *************************************************************************/
+    function getWordProgress(enWord) {
+      const key = enWord.toLowerCase();
+      if (!appState.progress[key]) {
+        // Default initial state: Weak word waiting to be learned
+        appState.progress[key] = {
+          strengthScore: 15,
+          reps: 0,
+          lastReviewed: 0,
+          nextReview: 0,
+          photoIndex: 0,
+          customImg: ""
+        };
+      }
+      return appState.progress[key];
+    }
+
+    // Computes dynamic strength accounting for time elapsed since last review (forgetting curve)
+    function computeEffectiveStrength(enWord) {
+      const p = getWordProgress(enWord);
+      if (!p.lastReviewed || p.reps === 0) {
+        return { score: p.strengthScore || 15, level: "weak", label: "Слабое слово", due: true };
+      }
+      const now = Date.now();
+      const hoursElapsed = (now - p.lastReviewed) / (1000 * 60 * 60);
+      // Half-life grows exponentially with successful repetitions (Busuu / SM-2 inspired)
+      const halfLifeHours = Math.max(12, Math.pow(2.4, p.reps) * 14);
+      const decayFactor = Math.pow(0.5, hoursElapsed / halfLifeHours);
+      const effectiveScore = Math.round((p.strengthScore || 50) * decayFactor);
+
+      if (effectiveScore >= 70) {
+        return { score: effectiveScore, level: "strong", label: "Сильное слово", due: false };
+      } else if (effectiveScore >= 38) {
+        return { score: effectiveScore, level: "medium", label: "Среднее слово", due: effectiveScore < 50 };
+      } else {
+        return { score: effectiveScore, level: "weak", label: "Слабое слово", due: true };
+      }
+    }
+
+    function recordWordReview(enWord, isCorrect, responseTimeMs = 2500) {
+      const p = getWordProgress(enWord);
+      const now = Date.now();
+      const current = computeEffectiveStrength(enWord);
+
+      if (isCorrect) {
+        // Anti-cheating / anti-rushing: ultra-fast < 700ms answers gain slightly less
+        const speedBonus = responseTimeMs < 700 ? 15 : 28;
+        p.reps = (p.reps || 0) + 1;
+        p.strengthScore = Math.min(100, Math.max(current.score + speedBonus, 45));
+      } else {
+        p.reps = Math.max(0, (p.reps || 1) - 1);
+        p.strengthScore = Math.max(10, Math.round(current.score * 0.45));
+      }
+
+      p.lastReviewed = now;
+      p.nextReview = now + (isCorrect ? Math.pow(2, p.reps) * 3600 * 1000 : 1800 * 1000);
+
+      // Log into daily statistics
+      const todayKey = new Date().toISOString().slice(0, 10);
+      if (!appState.stats.dailyLogs[todayKey]) {
+        appState.stats.dailyLogs[todayKey] = { reviewed: 0, correct: 0, totalAnswers: 0 };
+      }
+      appState.stats.dailyLogs[todayKey].reviewed += 1;
+      appState.stats.dailyLogs[todayKey].totalAnswers += 1;
+      if (isCorrect) {
+        appState.stats.dailyLogs[todayKey].correct += 1;
+      }
+
+      saveState(true);
+    }
+
+    /*************************************************************************
+     * 5. RELIABLE STOCK PHOTOS & DYNAMIC IMAGE SWITCHER
+     *************************************************************************/
+    const photoCache = {};
+
+    // Primary crisp image URL generator with multiple distinct seeds for "Change Picture"
+    function getWordPhotoUrl(enWord, photoIndex = 0, customImg = "") {
+      if (customImg && customImg.trim().startsWith("http")) {
+        return customImg.trim();
+      }
+      const clean = encodeURIComponent(enWord.toLowerCase().trim());
+      // LoremFlickr keyword lock with deterministic lock number so changing photoIndex fetches a genuinely new photo
+      const lockNum = (hashString(enWord) % 500) + (photoIndex * 37);
+      return `https://loremflickr.com/400/280/${clean}?lock=${lockNum}`;
+    }
+
+    function hashString(str) {
+      let h = 0;
+      for (let i = 0; i < str.length; i++) {
+        h = (Math.imul(31, h) + str.charCodeAt(i)) | 0;
+      }
+      return Math.abs(h);
+    }
+
+    // Fallback SVG data-free canvas/placeholder generator if network image fails
+    function handleImgError(imgEl, wordText) {
+      imgEl.onerror = null;
+      const safeText = encodeURIComponent(wordText.toUpperCase());
+      imgEl.src = `https://placehold.co/400x280/EFF6FF/1A73E8?text=${safeText}`;
+    }
+
+    async function cycleWordPhoto(enWord, imgElementId = null) {
+      const p = getWordProgress(enWord);
+      p.customImg = "";
+      p.photoIndex = ((p.photoIndex || 0) + 1) % 12;
+      saveState(true);
+
+      const newUrl = getWordPhotoUrl(enWord, p.photoIndex);
+      if (imgElementId) {
+        const el = document.getElementById(imgElementId);
+        if (el) el.src = newUrl;
+      }
+      showToast(`Картинка для «${enWord}» обновлена (вариант #${p.photoIndex + 1})`, "info");
+      return newUrl;
+    }
+
+    /*************************************************************************
+     * 6. REAL HUMAN PRONUNCIATION (FREE DICTIONARY API MP3 + SPEECH SYNTHESIS)
+     *************************************************************************/
+    const audioUrlCache = {};
+    let currentAudioObj = null;
+
+    async function playWordPronunciation(enWord) {
+      const word = enWord.toLowerCase().trim();
+      try {
+        if (currentAudioObj) {
+          currentAudioObj.pause();
+          currentAudioObj = null;
+        }
+
+        // 1. Check cached human audio MP3
+        if (audioUrlCache[word] && audioUrlCache[word] !== "NONE") {
+          currentAudioObj = new Audio(audioUrlCache[word]);
+          await currentAudioObj.play();
+          return;
+        }
+
+        // 2. Fetch real native human recording from DictionaryAPI.dev (Wiktionary/Oxford speakers)
+        if (audioUrlCache[word] !== "NONE") {
+          const res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`);
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data) && data[0]?.phonetics) {
+              const mp3Entry = data[0].phonetics.find(ph => ph.audio && ph.audio.endsWith(".mp3"));
+              if (mp3Entry && mp3Entry.audio) {
+                audioUrlCache[word] = mp3Entry.audio;
+                currentAudioObj = new Audio(mp3Entry.audio);
+                await currentAudioObj.play();
+                return;
+              }
+            }
+          }
+          audioUrlCache[word] = "NONE";
+        }
+      } catch (e) {
+        // Fallback to Web Speech Synthesis below
+      }
+
+      // 3. Fallback: High-quality browser TTS
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(enWord);
+        utter.lang = "en-US";
+        utter.rate = 0.92;
+        window.speechSynthesis.speak(utter);
+      }
+    }
+
+    /*************************************************************************
+     * 7. SPEECH RECOGNITION ENGINE ("ПРОИЗНЕСИТЕ ЭТО СЛОВО")
+     *************************************************************************/
+    function startSpeechCheck(targetWord, onResultCallback) {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        showToast("Ваш браузер не поддерживает голосовой ввод. Попробуйте Chrome.", "error");
+        return null;
+      }
+
+      const recognition = new SpeechRecognition();
+      recognition.lang = "en-US";
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 3;
+
+      recognition.onresult = (event) => {
+        const alternatives = [];
+        for (let i = 0; i < event.results[0].length; i++) {
+          alternatives.push(event.results[0][i].transcript.toLowerCase().trim());
+        }
+        const target = targetWord.toLowerCase().trim();
+        let bestMatch = alternatives[0] || "";
+        let bestScore = 0;
+
+        alternatives.forEach(alt => {
+          const sim = calculateSimilarity(alt, target);
+          if (sim > bestScore) {
+            bestScore = sim;
+            bestMatch = alt;
+          }
+        });
+
+        const passed = bestScore >= 0.72 || alternatives.some(a => a.includes(target));
+        onResultCallback({
+          success: true,
+          passed,
+          transcript: bestMatch,
+          score: Math.round(bestScore * 100)
+        });
+      };
+
+      recognition.onerror = (err) => {
+        onResultCallback({
+          success: false,
+          error: err.error === "not-allowed" ? "Разрешите доступ к микрофону в браузере" : "Не удалось распознать речь. Попробуйте громче."
+        });
+      };
+
+      recognition.start();
+      return recognition;
+    }
+
+    function calculateSimilarity(a, b) {
+      if (a === b) return 1;
+      const matrix = Array.from({ length: a.length + 1 }, () => Array(b.length + 1).fill(0));
+      for (let i = 0; i <= a.length; i++) matrix[i][0] = i;
+      for (let j = 0; j <= b.length; j++) matrix[0][j] = j;
+      for (let i = 1; i <= a.length; i++) {
+        for (let j = 1; j <= b.length; j++) {
+          const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+          matrix[i][j] = Math.min(
+            matrix[i - 1][j] + 1,
+            matrix[i][j - 1] + 1,
+            matrix[i - 1][j - 1] + cost
+          );
+        }
+      }
+      const maxLen = Math.max(a.length, b.length);
+      return maxLen === 0 ? 1 : (maxLen - matrix[a.length][b.length]) / maxLen;
+    }
+
+    /*************************************************************************
+     * 8. BUILD MASTER DICTIONARY & FILTERING ENGINE
+     *************************************************************************/
+    function rebuildWordMasterList() {
+      const uniqueTokens = Array.from(new Set(RAW_UPLOADED_WORDS.trim().split(/\s+/)));
+      const baseList = uniqueTokens.map((en, idx) => {
+        const meta = autoClassifyWord(en);
+        return {
+          id: `base_${idx}`,
+          en,
+          ru: meta.ru,
+          topic: meta.topic,
+          subtopic: meta.subtopic,
+          example: `I use the word "${en}" when talking about ${meta.subtopic.toLowerCase()}.`,
+          isCustom: false
+        };
+      });
+
+      const customMapped = appState.customWords.map((cw, idx) => ({
+        id: cw.id || `custom_${idx}`,
+        en: cw.en.trim(),
+        ru: cw.ru.trim(),
+        topic: cw.topic || "Дом и мебель (Furniture & Home)",
+        subtopic: cw.subtopic || "Мебель и интерьер",
+        example: cw.example || `My custom word: ${cw.en}.`,
+        customImg: cw.customImg || "",
+        isCustom: true
+      }));
+
+      // Merge custom words first so user's own words are easy to spot
+      const seen = new Set();
+      ALL_WORDS = [];
+      [...customMapped, ...baseList].forEach(item => {
+        const key = item.en.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          ALL_WORDS.push(item);
+        }
+      });
+    }
+
+    function applyFiltersAndSort() {
+      const { strength, topic, subtopic, mergeSubtopics, sort, search } = appState.filters;
+      const q = search.trim().toLowerCase();
+
+      // Calculate strength counts across the selected topic/subtopic scope first
+      let strongCount = 0;
+      let mediumCount = 0;
+      let weakCount = 0;
+
+      const scopeFiltered = ALL_WORDS.filter(word => {
+        if (topic !== "ALL" && word.topic !== topic) return false;
+        if (!mergeSubtopics && topic !== "ALL" && subtopic !== "ALL" && word.subtopic !== subtopic) {
+          return false;
+        }
+        if (q && !word.en.toLowerCase().includes(q) && !word.ru.toLowerCase().includes(q)) {
+          return false;
+        }
+        return true;
+      });
+
+      scopeFiltered.forEach(w => {
+        const st = computeEffectiveStrength(w.en);
+        if (st.level === "strong") strongCount++;
+        else if (st.level === "medium") mediumCount++;
+        else weakCount++;
+      });
+
+      document.getElementById("count-all").textContent = scopeFiltered.length;
+      document.getElementById("count-strong").textContent = strongCount;
+      document.getElementById("count-medium").textContent = mediumCount;
+      document.getElementById("count-weak").textContent = weakCount;
+
+      // Apply strength pill filter
+      let result = scopeFiltered.filter(w => {
+        if (strength === "all") return true;
+        return computeEffectiveStrength(w.en).level === strength;
+      });
+
+      // Apply sort
+      result.sort((a, b) => {
+        if (sort === "alpha_asc") return a.en.localeCompare(b.en);
+        if (sort === "alpha_desc") return b.en.localeCompare(a.en);
+        if (sort === "strength_desc") {
+          return computeEffectiveStrength(b.en).score - computeEffectiveStrength(a.en).score;
+        }
+        if (sort === "custom_first") {
+          if (a.isCustom !== b.isCustom) return a.isCustom ? -1 : 1;
+          return a.en.localeCompare(b.en);
+        }
+        // Default: due_first (weakest words needing review at top, then alphabetical)
+        const sa = computeEffectiveStrength(a.en).score;
+        const sb = computeEffectiveStrength(b.en).score;
+        if (sa !== sb) return sa - sb;
+        return a.en.localeCompare(b.en);
+      });
+
+      currentFilteredWords = result;
+      document.getElementById("filteredCountText").textContent = result.length;
+    }
+
+    /*************************************************************************
+     * 9. UI RENDERING: DICTIONARY (BUSUU CARDS) & CONTROLS
+     *************************************************************************/
+    function initFilterControlsUI() {
+      // Populate Topic Dropdown
+      const topicSelect = document.getElementById("topicSelect");
+      topicSelect.innerHTML = `<option value="ALL">Все темы (${Object.keys(TOPIC_SCHEMA).length})</option>`;
+      Object.keys(TOPIC_SCHEMA).forEach(t => {
+        const opt = document.createElement("option");
+        opt.value = t;
+        opt.textContent = t;
+        topicSelect.appendChild(opt);
+      });
+      topicSelect.value = appState.filters.topic;
+
+      // Populate Add-Word Topic Dropdown
+      const newWordTopic = document.getElementById("newWordTopic");
+      newWordTopic.innerHTML = "";
+      Object.keys(TOPIC_SCHEMA).forEach(t => {
+        const opt = document.createElement("option");
+        opt.value = t;
+        opt.textContent = t;
+        newWordTopic.appendChild(opt);
+      });
+      updateAddSubtopicOptions();
+
+      // Restore Search, Sort, Merge Toggle
+      document.getElementById("searchInput").value = appState.filters.search;
+      document.getElementById("clearSearchBtn").classList.toggle("hidden", !appState.filters.search);
+      document.getElementById("sortSelect").value = appState.filters.sort;
+
+      updateMergeToggleUI();
+      renderSubtopicChips();
+      updateStrengthPillStyles();
+    }
+
+    function updateMergeToggleUI() {
+      const merged = appState.filters.mergeSubtopics;
+      const btn = document.getElementById("mergeSubtopicsToggle");
+      const knob = document.getElementById("mergeSubtopicsKnob");
+      btn.setAttribute("aria-checked", merged ? "true" : "false");
+      if (merged) {
+        btn.classList.remove("bg-slate-200");
+        btn.classList.add("bg-brand-600");
+        knob.classList.add("translate-x-5");
+      } else {
+        btn.classList.add("bg-slate-200");
+        btn.classList.remove("bg-brand-600");
+        knob.classList.remove("translate-x-5");
+      }
+    }
+
+    function renderSubtopicChips() {
+      const container = document.getElementById("subtopicContainer");
+      const { topic, subtopic, mergeSubtopics } = appState.filters;
+
+      if (topic === "ALL" || mergeSubtopics) {
+        container.innerHTML = `
+          <span class="text-[11px] font-medium text-slate-400 py-1">
+            ${mergeSubtopics ? "Все субтемы объединены с выбранной темой" : "Выберите тему выше, чтобы увидеть её субтемы"}
+          </span>`;
+        return;
+      }
+
+      const subs = TOPIC_SCHEMA[topic] || [];
+      let html = `
+        <button onclick="handleSubtopicChange('ALL')" class="px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition ${subtopic === 'ALL' ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
+          Все субтемы
+        </button>`;
+      subs.forEach(s => {
+        const active = subtopic === s;
+        html += `
+          <button onclick="handleSubtopicChange('${s.replace(/'/g, "\\'")}')" class="px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition ${active ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
+            ${s}
+          </button>`;
+      });
+      container.innerHTML = html;
+    }
+
+    function updateStrengthPillStyles() {
+      const active = appState.filters.strength;
+      ["all", "strong", "medium", "weak"].forEach(key => {
+        const el = document.getElementById(`str-btn-${key}`);
+        if (key === active) {
+          el.className = "str-pill relative p-2.5 rounded-2xl border-2 border-brand-600 bg-brand-50/50 text-left transition active:scale-95";
+        } else {
+          el.className = "str-pill relative p-2.5 rounded-2xl border border-slate-200/90 bg-white text-left hover:border-slate-300 transition active:scale-95";
+        }
+      });
+    }
+
+    function renderSignalBarsHTML(level) {
+      if (level === "strong") {
+        return `
+          <span class="inline-flex items-end gap-[2.5px] h-4" title="Сильное слово">
+            <i class="w-1.5 h-2 bg-emerald-500 rounded-xs"></i>
+            <i class="w-1.5 h-3 bg-emerald-500 rounded-xs"></i>
+            <i class="w-1.5 h-4 bg-emerald-500 rounded-xs"></i>
+          </span>`;
+      } else if (level === "medium") {
+        return `
+          <span class="inline-flex items-end gap-[2.5px] h-4" title="Среднее слово">
+            <i class="w-1.5 h-2 bg-amber-500 rounded-xs"></i>
+            <i class="w-1.5 h-3 bg-amber-500 rounded-xs"></i>
+            <i class="w-1.5 h-4 bg-slate-200 rounded-xs"></i>
+          </span>`;
+      } else {
+        return `
+          <span class="inline-flex items-end gap-[2.5px] h-4" title="Слабое слово — пора повторить">
+            <i class="w-1.5 h-2 bg-rose-500 rounded-xs"></i>
+            <i class="w-1.5 h-3 bg-slate-200 rounded-xs"></i>
+            <i class="w-1.5 h-4 bg-slate-200 rounded-xs"></i>
+          </span>`;
+      }
+    }
+
+    function renderDictionary() {
+      applyFiltersAndSort();
+      const container = document.getElementById("wordListContainer");
+      const slice = currentFilteredWords.slice(0, visibleLimit);
+
+      if (slice.length === 0) {
+        container.innerHTML = `
+          <div class="bg-white rounded-2xl p-8 text-center border border-slate-200">
+            <span class="material-icons-round text-slate-300 text-[40px]">search_off</span>
+            <p class="text-sm font-bold text-ink mt-2">Слова не найдены</p>
+            <p class="text-xs text-slate-500 mt-1">Попробуйте сбросить фильтры или добавить новое слово</p>
+          </div>`;
+        document.getElementById("loadMoreWrapper").classList.add("hidden");
+        return;
+      }
+
+      container.innerHTML = slice.map((w, index) => {
+        const prog = getWordProgress(w.en);
+        const st = computeEffectiveStrength(w.en);
+        const imgUrl = getWordPhotoUrl(w.en, prog.photoIndex, w.customImg || prog.customImg);
+        const safeEn = w.en.replace(/'/g, "\\'");
+
+        return `
+          <div class="bg-white rounded-2xl p-3 border border-slate-200/80 card-shadow flex items-center gap-3 hover:border-brand-300 transition">
+            <!-- Left Due Indicator Dot (Like Busuu screenshot) -->
+            <div class="w-2 shrink-0 flex justify-center">
+              ${st.due ? '<span class="w-2 h-2 rounded-full bg-brand-600" title="Пора повторить"></span>' : ''}
+            </div>
+
+            <!-- Word Thumbnail Image -->
+            <div onclick="openWordModal('${safeEn}')" class="w-20 h-14 rounded-xl overflow-hidden bg-slate-100 shrink-0 cursor-pointer relative group border border-slate-200/60">
+              <img src="${imgUrl}" alt="${w.en}" loading="lazy" onerror="handleImgError(this, '${safeEn}')" class="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+            </div>
+
+            <!-- Word Text + Audio + Russian Translation -->
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center gap-1.5">
+                <button onclick="openWordModal('${safeEn}')" class="text-base font-extrabold text-ink truncate hover:text-brand-600 text-left">
+                  ${w.en}
+                </button>
+                <button onclick="playWordPronunciation('${safeEn}')" title="Прослушать произношение" class="w-7 h-7 rounded-full text-slate-400 hover:text-brand-600 hover:bg-brand-50 flex items-center justify-center shrink-0 active:scale-90 transition">
+                  <span class="material-icons-round text-[18px]">volume_up</span>
+                </button>
+                ${w.isCustom ? '<span class="px-1.5 py-0.5 rounded-md bg-brand-50 text-brand-700 text-[10px] font-bold">Моё</span>' : ''}
+              </div>
+              <div class="text-sm font-medium text-slate-500 truncate">${w.ru}</div>
+              <div class="text-[10px] font-semibold text-slate-400 truncate mt-0.5">${w.subtopic}</div>
+            </div>
+
+            <!-- Right Busuu Signal Strength Bars + Expand Chevron -->
+            <button onclick="openWordModal('${safeEn}')" class="flex items-center gap-2.5 pl-2 py-2 shrink-0 text-slate-400 hover:text-ink">
+              ${renderSignalBarsHTML(st.level)}
+              <span class="material-icons-round text-[20px]">expand_more</span>
+            </button>
+          </div>
+        `;
+      }).join("");
+
+      const loadMoreWrap = document.getElementById("loadMoreWrapper");
+      if (currentFilteredWords.length > visibleLimit) {
+        loadMoreWrap.classList.remove("hidden");
+      } else {
+        loadMoreWrap.classList.add("hidden");
+      }
+    }
+
+    function loadMoreWords() {
+      visibleLimit += 40;
+      renderDictionary();
+    }
+
+    /*************************************************************************
+     * 10. FILTER EVENT HANDLERS (PERSISTED AUTOMATICALLY)
+     *************************************************************************/
+    function setStrengthFilter(level) {
+      appState.filters.strength = level;
+      visibleLimit = 40;
+      updateStrengthPillStyles();
+      saveState(true);
+      renderDictionary();
+    }
+
+    function handleTopicChange(val) {
+      appState.filters.topic = val;
+      appState.filters.subtopic = "ALL";
+      visibleLimit = 40;
+      renderSubtopicChips();
+      saveState(true);
+      renderDictionary();
+    }
+
+    function handleSubtopicChange(sub) {
+      appState.filters.subtopic = sub;
+      visibleLimit = 40;
+      renderSubtopicChips();
+      saveState(true);
+      renderDictionary();
+    }
+
+    function toggleMergeSubtopics() {
+      appState.filters.mergeSubtopics = !appState.filters.mergeSubtopics;
+      visibleLimit = 40;
+      updateMergeToggleUI();
+      renderSubtopicChips();
+      saveState(true);
+      renderDictionary();
+    }
+
+    function handleSortChange(val) {
+      appState.filters.sort = val;
+      visibleLimit = 40;
+      saveState(true);
+      renderDictionary();
+    }
+
+    function handleSearchInput(val) {
+      appState.filters.search = val;
+      document.getElementById("clearSearchBtn").classList.toggle("hidden", !val);
+      visibleLimit = 40;
+      saveState(true);
+      renderDictionary();
+    }
+
+    function clearSearch() {
+      document.getElementById("searchInput").value = "";
+      handleSearchInput("");
+    }
+
+    function resetAllFilters() {
+      appState.filters = {
+        strength: "all",
+        topic: "ALL",
+        subtopic: "ALL",
+        mergeSubtopics: false,
+        sort: "due_first",
+        search: ""
+      };
+      initFilterControlsUI();
+      saveState(true);
+      renderDictionary();
+      showToast("Фильтры сброшены", "info");
+    }
+
+    /*************************************************************************
+     * 11. RED NOTIFICATION BADGES (DISAPPEAR WHEN DAILY TASKS ARE DONE)
+     *************************************************************************/
+    function updateBadgesAndCounters() {
+      const todayKey = new Date().toISOString().slice(0, 10);
+      const todayLog = appState.stats.dailyLogs[todayKey] || { reviewed: 0, correct: 0, totalAnswers: 0 };
+      const goal = appState.settings.dailyGoal || 15;
+
+      document.getElementById("headerDailyCounter").textContent = `${todayLog.reviewed}/${goal}`;
+
+      // Count weak words currently in active dictionary or overall due words
+      let weakTotal = 0;
+      ALL_WORDS.forEach(w => {
+        if (computeEffectiveStrength(w.en).level === "weak") weakTotal++;
+      });
+
+      const dailyIncomplete = todayLog.reviewed < goal;
+
+      // Red dot on Training nav & Smart Mix card if daily goal isn't done yet
+      document.getElementById("navBadgeTrain").classList.toggle("hidden", !dailyIncomplete);
+      const smartDot = document.getElementById("trainModeSmartDot");
+      if (smartDot) smartDot.classList.toggle("hidden", !dailyIncomplete);
+
+      // Red dot on Weak words pill if there are weak words AND daily goal not completed
+      const weakBadge = document.getElementById("weakPillBadge");
+      if (weakBadge) weakBadge.classList.toggle("hidden", !(weakTotal > 0 && dailyIncomplete));
+
+      // Red dot on Plan nav if daily goal is still incomplete
+      document.getElementById("navBadgePlan").classList.toggle("hidden", !dailyIncomplete);
+
+      // Update floating CTA button text
+      const ctaLabel = document.getElementById("ctaTrainLabel");
+      if (ctaLabel) {
+        ctaLabel.textContent = dailyIncomplete
+          ? `Повторить слова (осталось ${Math.max(1, goal - todayLog.reviewed)} до цели)`
+          : "Цель дня выполнена! Повторить ещё";
+      }
+    }
+
+    /*************************************************************************
+     * 12. WORD DETAIL MODAL & PHOTO CHANGER
+     *************************************************************************/
+    function openWordModal(enWord) {
+      const wordObj = ALL_WORDS.find(w => w.en.toLowerCase() === enWord.toLowerCase());
+      if (!wordObj) return;
+      activeModalWord = wordObj;
+
+      const prog = getWordProgress(wordObj.en);
+      const st = computeEffectiveStrength(wordObj.en);
+      const imgUrl = getWordPhotoUrl(wordObj.en, prog.photoIndex, wordObj.customImg || prog.customImg);
+
+      document.getElementById("modalTopicPill").textContent = `${wordObj.topic.split("(")[0].trim()} • ${wordObj.subtopic}`;
+      const imgEl = document.getElementById("modalWordImg");
+      imgEl.src = imgUrl;
+      imgEl.onerror = () => handleImgError(imgEl, wordObj.en);
+
+      document.getElementById("modalWordEn").textContent = wordObj.en;
+      document.getElementById("modalWordPhonetic").textContent = `Прочность памяти: ${st.score}% • Повторений: ${prog.reps || 0}`;
+      document.getElementById("modalWordRu").textContent = wordObj.ru;
+      document.getElementById("modalWordExample").textContent = wordObj.example;
+      document.getElementById("modalSpeechResult").textContent = "Нажми на микрофон и скажи слово";
+
+      document.getElementById("modalStrengthBadge").innerHTML = `
+        <div class="inline-flex flex-col items-end">
+          ${renderSignalBarsHTML(st.level)}
+          <span class="text-[11px] font-bold mt-1 ${st.level === 'strong' ? 'text-emerald-600' : st.level === 'medium' ? 'text-amber-600' : 'text-rose-600'}">
+            ${st.label}
+          </span>
+        </div>`;
+
+      document.getElementById("wordModal").classList.remove("hidden");
+      playWordPronunciation(wordObj.en);
+    }
+
+    function closeWordModal() {
+      document.getElementById("wordModal").classList.add("hidden");
+      activeModalWord = null;
+    }
+
+    function speakCurrentModalWord() {
+      if (activeModalWord) playWordPronunciation(activeModalWord.en);
+    }
+
+    async function cycleWordPhotoInModal() {
+      if (!activeModalWord) return;
+      await cycleWordPhoto(activeModalWord.en, "modalWordImg");
+      renderDictionary();
+    }
+
+    function practiceModalPronunciation() {
+      if (!activeModalWord) return;
+      const micBtn = document.getElementById("modalMicBtn");
+      const resLabel = document.getElementById("modalSpeechResult");
+
+      micBtn.classList.add("mic-pulse");
+      resLabel.textContent = "Слушаю... Произнесите слово чётко";
+
+      startSpeechCheck(activeModalWord.en, (res) => {
+        micBtn.classList.remove("mic-pulse");
+        if (!res.success) {
+          resLabel.innerHTML = `<span class="text-rose-600 font-semibold">${res.error}</span>`;
+          return;
+        }
+        if (res.passed) {
+          resLabel.innerHTML = `<span class="text-emerald-600 font-bold">Отлично! Распознано: «${res.transcript}» (${res.score}%)</span>`;
+          recordWordReview(activeModalWord.en, true, 2000);
+          renderDictionary();
+        } else {
+          resLabel.innerHTML = `<span class="text-amber-700 font-bold">Похоже на «${res.transcript}» (${res.score}%). Попробуй ещё раз!</span>`;
+        }
+      });
+    }
+
+    function practiceSingleWordFromModal() {
+      if (!activeModalWord) return;
+      const w = activeModalWord;
+      closeWordModal();
+      switchTab("train");
+      startTrainingSession("single", [w]);
+    }
+
+    /*************************************************************************
+     * 13. ANTI-BAD-HABIT MULTI-MODE TRAINING ENGINE
+     *************************************************************************/
+    let sessionState = {
+      active: false,
+      mode: "smart",
+      queue: [],
+      index: 0,
+      correctCount: 0,
+      cardStartTime: 0,
+      answeredCurrent: false
+    };
+
+    function startTrainingSession(mode = "smart", customQueue = null) {
+      switchTab("train");
+      let pool = customQueue ? [...customQueue] : [...currentFilteredWords];
+      if (pool.length === 0) pool = [...ALL_WORDS];
+
+      // Prioritize weak & medium words so user actually strengthens forgotten words
+      pool.sort((a, b) => computeEffectiveStrength(a.en).score - computeEffectiveStrength(b.en).score);
+      const selected = customQueue ? pool : pool.slice(0, 10);
+
+      const exerciseTypes = mode === "smart"
+        ? ["picture", "translate_en", "speaking", "listen", "translate_ru"]
+        : mode === "picture"
+          ? ["picture"]
+          : mode === "speaking"
+            ? ["speaking"]
+            : ["translate_en", "translate_ru"];
+
+      sessionState = {
+        active: true,
+        mode,
+        queue: selected.map((word, idx) => ({
+          word,
+          type: exerciseTypes[idx % exerciseTypes.length]
+        })),
+        index: 0,
+        correctCount: 0,
+        cardStartTime: Date.now(),
+        answeredCurrent: false
+      };
+
+      document.getElementById("trainSetupScreen").classList.add("hidden");
+      document.getElementById("trainSummaryScreen").classList.add("hidden");
+      document.getElementById("trainActiveScreen").classList.remove("hidden");
+
+      renderCurrentExercise();
+    }
+
+    function exitTrainingSession() {
+      sessionState.active = false;
+      document.getElementById("trainActiveScreen").classList.add("hidden");
+      document.getElementById("trainSummaryScreen").classList.add("hidden");
+      document.getElementById("trainSetupScreen").classList.remove("hidden");
+      renderDictionary();
+    }
+
+    function renderCurrentExercise() {
+      const total = sessionState.queue.length;
+      if (sessionState.index >= total) {
+        finishTrainingSession();
+        return;
+      }
+
+      sessionState.answeredCurrent = false;
+      sessionState.cardStartTime = Date.now();
+
+      const item = sessionState.queue[sessionState.index];
+      const w = item.word;
+      const prog = getWordProgress(w.en);
+      const imgUrl = getWordPhotoUrl(w.en, prog.photoIndex, w.customImg || prog.customImg);
+      const safeEn = w.en.replace(/'/g, "\\'");
+
+      document.getElementById("sessionStepCounter").textContent = `${sessionState.index + 1}/${total}`;
+      document.getElementById("sessionProgressBar").style.width = `${((sessionState.index + 1) / total) * 100}%`;
+
+      const card = document.getElementById("exerciseCard");
+
+      if (item.type === "picture") {
+        // MODE 1: "Введите слово на картинке" + Button to change image if unclear
+        card.innerHTML = `
+          <div class="flex items-center justify-between">
+            <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-bold">Введите слово на картинке</span>
+            <button onclick="cycleExercisePhoto('${safeEn}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1 transition">
+              <span class="material-icons-round text-[15px] text-brand-600">autorenew</span>
+              Другая картинка
+            </button>
+          </div>
+
+          <div class="rounded-2xl overflow-hidden bg-slate-100 aspect-video border border-slate-200">
+            <img id="exerciseWordImg" src="${imgUrl}" alt="Guess word" onerror="handleImgError(this, '${safeEn}')" class="w-full h-full object-cover" />
+          </div>
+
+          <div class="flex items-center justify-between text-xs text-slate-500">
+            <span>Подсказка: <strong>${w.ru}</strong> (${w.en.length} букв)</span>
+            <button onclick="revealFirstLetterHint('${safeEn}')" class="text-brand-600 font-bold hover:underline">Первая буква</button>
+          </div>
+
+          <form onsubmit="submitTypedExercise(event, '${safeEn}')" class="space-y-3">
+            <input id="exerciseTextInput" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Напишите слово на английском..." class="w-full px-4 py-3.5 rounded-2xl bg-slate-50 border-2 border-slate-200 focus:border-brand-600 focus:bg-white text-base font-bold text-ink outline-none transition" />
+            <div id="exerciseFeedback" class="hidden p-3.5 rounded-2xl text-sm font-bold"></div>
+            <button id="exerciseSubmitBtn" type="submit" class="w-full py-3.5 rounded-2xl bg-brand-600 text-white font-bold text-sm shadow-md active:scale-[0.99] transition">
+              Проверить ответ
+            </button>
+          </form>
+        `;
+        setTimeout(() => document.getElementById("exerciseTextInput")?.focus(), 100);
+
+      } else if (item.type === "speaking") {
+        // MODE 2: "Произнесите это слово" with Google Speech Recognition
+        playWordPronunciation(w.en);
+        card.innerHTML = `
+          <div class="flex items-center justify-between">
+            <span class="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold">Произнесите это слово</span>
+            <button onclick="playWordPronunciation('${safeEn}')" class="px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700 text-xs font-bold flex items-center gap-1">
+              <span class="material-icons-round text-[16px]">volume_up</span>
+              Послушать
+            </button>
+          </div>
+
+          <div class="text-center py-4 space-y-2">
+            <img src="${imgUrl}" alt="${w.en}" onerror="handleImgError(this, '${safeEn}')" class="w-28 h-20 object-cover rounded-2xl mx-auto border border-slate-200" />
+            <h3 class="text-3xl font-extrabold text-ink tracking-tight">${w.en}</h3>
+            <p class="text-sm font-semibold text-slate-500">${w.ru}</p>
+          </div>
+
+          <div class="flex flex-col items-center gap-3 py-2">
+            <button id="exerciseMicBtn" onclick="triggerExerciseSpeech('${safeEn}')" class="relative w-16 h-16 rounded-full bg-brand-600 hover:bg-brand-700 text-white flex items-center justify-center shadow-lg shadow-brand-600/30 active:scale-95 transition">
+              <span class="material-icons-round text-[30px]">mic</span>
+            </button>
+            <span id="speechPromptStatus" class="text-xs font-semibold text-slate-500 text-center">Нажмите на микрофон и чётко скажите слово</span>
+          </div>
+
+          <div id="exerciseFeedback" class="hidden p-3.5 rounded-2xl text-sm font-bold"></div>
+          <div class="flex gap-2">
+            <button onclick="skipToNextExercise()" class="flex-1 py-3 rounded-xl bg-slate-100 text-slate-600 font-bold text-xs">Пропустить</button>
+            <button id="exerciseNextBtn" onclick="nextExerciseStep()" class="hidden flex-1 py-3 rounded-xl bg-brand-600 text-white font-bold text-sm">Далее</button>
+          </div>
+        `;
+
+      } else if (item.type === "listen") {
+        // MODE 3: Dictation / Listening comprehension
+        playWordPronunciation(w.en);
+        card.innerHTML = `
+          <div class="flex items-center justify-between">
+            <span class="px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700 text-xs font-bold">Услышь и напиши</span>
+            <span class="text-xs font-semibold text-slate-400">Тренировка слуха</span>
+          </div>
+
+          <div class="py-5 text-center space-y-3">
+            <button onclick="playWordPronunciation('${safeEn}')" class="w-16 h-16 rounded-2xl bg-brand-600 text-white mx-auto flex items-center justify-center shadow-md active:scale-90 transition">
+              <span class="material-icons-round text-[32px]">volume_up</span>
+            </button>
+            <p class="text-xs font-semibold text-slate-500">Нажмите, чтобы прослушать носителя языка</p>
+          </div>
+
+          <form onsubmit="submitTypedExercise(event, '${safeEn}')" class="space-y-3">
+            <input id="exerciseTextInput" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Введите услышанное слово..." class="w-full px-4 py-3.5 rounded-2xl bg-slate-50 border-2 border-slate-200 focus:border-brand-600 focus:bg-white text-base font-bold text-ink outline-none transition" />
+            <div id="exerciseFeedback" class="hidden p-3.5 rounded-2xl text-sm font-bold"></div>
+            <button id="exerciseSubmitBtn" type="submit" class="w-full py-3.5 rounded-2xl bg-brand-600 text-white font-bold text-sm shadow-md">
+              Проверить
+            </button>
+          </form>
+        `;
+        setTimeout(() => document.getElementById("exerciseTextInput")?.focus(), 100);
+
+      } else {
+        // MODE 4: "Как это слово можно перевести?" (Active Recall + Context)
+        playWordPronunciation(w.en);
+        card.innerHTML = `
+          <div class="flex items-center justify-between">
+            <span class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 text-xs font-bold">Как это слово можно перевести?</span>
+            <button onclick="playWordPronunciation('${safeEn}')" class="w-8 h-8 rounded-full bg-slate-100 text-brand-600 flex items-center justify-center">
+              <span class="material-icons-round text-[18px]">volume_up</span>
+            </button>
+          </div>
+
+          <div class="flex items-center gap-3.5 p-3 rounded-2xl bg-slate-50 border border-slate-200/70">
+            <img src="${imgUrl}" alt="${w.en}" onerror="handleImgError(this, '${safeEn}')" class="w-20 h-16 object-cover rounded-xl shrink-0" />
+            <div>
+              <div class="text-2xl font-extrabold text-ink">${w.en}</div>
+              <div class="text-xs text-slate-500 mt-0.5">${w.topic.split("(")[0].trim()}</div>
+            </div>
+          </div>
+
+          <form onsubmit="submitTranslationCheck(event, '${safeEn}')" class="space-y-3">
+            <input id="exerciseTextInput" type="text" autocomplete="off" placeholder="Введите перевод на русском..." class="w-full px-4 py-3.5 rounded-2xl bg-slate-50 border-2 border-slate-200 focus:border-brand-600 focus:bg-white text-base font-bold text-ink outline-none transition" />
+            <div id="exerciseFeedback" class="hidden p-3.5 rounded-2xl text-sm font-bold"></div>
+            <button id="exerciseSubmitBtn" type="submit" class="w-full py-3.5 rounded-2xl bg-brand-600 text-white font-bold text-sm shadow-md">
+              Проверить перевод
+            </button>
+          </form>
+        `;
+        setTimeout(() => document.getElementById("exerciseTextInput")?.focus(), 100);
+      }
+    }
+
+    async function cycleExercisePhoto(enWord) {
+      await cycleWordPhoto(enWord, "exerciseWordImg");
+    }
+
+    function revealFirstLetterHint(enWord) {
+      const inp = document.getElementById("exerciseTextInput");
+      if (inp && !inp.value) {
+        inp.value = enWord[0];
+        inp.focus();
+      }
+    }
+
+    function submitTypedExercise(e, targetEn) {
+      e.preventDefault();
+      if (sessionState.answeredCurrent) {
+        nextExerciseStep();
+        return;
+      }
+
+      const inp = document.getElementById("exerciseTextInput");
+      const userAns = (inp.value || "").trim().toLowerCase();
+      if (!userAns) return;
+
+      const elapsed = Date.now() - sessionState.cardStartTime;
+      const target = targetEn.toLowerCase().trim();
+      const isCorrect = userAns === target || calculateSimilarity(userAns, target) >= 0.88;
+
+      sessionState.answeredCurrent = true;
+      if (isCorrect) sessionState.correctCount++;
+      recordWordReview(targetEn, isCorrect, elapsed);
+      playWordPronunciation(targetEn);
+
+      const fb = document.getElementById("exerciseFeedback");
+      const btn = document.getElementById("exerciseSubmitBtn");
+      fb.classList.remove("hidden");
+
+      if (isCorrect) {
+        fb.className = "p-3.5 rounded-2xl text-sm font-bold bg-emerald-50 text-emerald-800 border border-emerald-200";
+        fb.innerHTML = `Верно! Слово <strong>${targetEn}</strong> укреплено в памяти.`;
+      } else {
+        fb.className = "p-3.5 rounded-2xl text-sm font-bold bg-rose-50 text-rose-800 border border-rose-200";
+        fb.innerHTML = `Правильный ответ: <strong>${targetEn}</strong>. Мы вернём это слово для закрепления.`;
+      }
+
+      btn.textContent = "Продолжить →";
+    }
+
+    function submitTranslationCheck(e, targetEn) {
+      e.preventDefault();
+      if (sessionState.answeredCurrent) {
+        nextExerciseStep();
+        return;
+      }
+
+      const inp = document.getElementById("exerciseTextInput");
+      const userRu = (inp.value || "").trim().toLowerCase();
+      if (!userRu) return;
+
+      const wordObj = ALL_WORDS.find(w => w.en.toLowerCase() === targetEn.toLowerCase());
+      const validTranslations = (wordObj?.ru || "").toLowerCase().split(/[,;()]+/).map(s => s.trim()).filter(Boolean);
+
+      const isCorrect = validTranslations.some(t =>
+        t === userRu || (userRu.length >= 3 && (t.includes(userRu) || userRu.includes(t))) || calculateSimilarity(userRu, t) >= 0.78
+      );
+
+      const elapsed = Date.now() - sessionState.cardStartTime;
+      sessionState.answeredCurrent = true;
+      if (isCorrect) sessionState.correctCount++;
+      recordWordReview(targetEn, isCorrect, elapsed);
+
+      const fb = document.getElementById("exerciseFeedback");
+      const btn = document.getElementById("exerciseSubmitBtn");
+      fb.classList.remove("hidden");
+
+      if (isCorrect) {
+        fb.className = "p-3.5 rounded-2xl text-sm font-bold bg-emerald-50 text-emerald-800 border border-emerald-200";
+        fb.innerHTML = `Точно! Полный перевод: <strong>${wordObj.ru}</strong>`;
+      } else {
+        fb.className = "p-3.5 rounded-2xl text-sm font-bold bg-rose-50 text-rose-800 border border-rose-200";
+        fb.innerHTML = `Перевод слова «${targetEn}»: <strong>${wordObj.ru}</strong>`;
+      }
+
+      btn.textContent = "Продолжить →";
+    }
+
+    function triggerExerciseSpeech(targetEn) {
+      const micBtn = document.getElementById("exerciseMicBtn");
+      const statusEl = document.getElementById("speechPromptStatus");
+      const fb = document.getElementById("exerciseFeedback");
+      const nextBtn = document.getElementById("exerciseNextBtn");
+
+      micBtn.classList.add("mic-pulse");
+      statusEl.textContent = "Запись идёт... Говорите!";
+
+      startSpeechCheck(targetEn, (res) => {
+        micBtn.classList.remove("mic-pulse");
+        if (!res.success) {
+          statusEl.textContent = res.error;
+          return;
+        }
+        fb.classList.remove("hidden");
+        if (res.passed) {
+          if (!sessionState.answeredCurrent) {
+            sessionState.answeredCurrent = true;
+            sessionState.correctCount++;
+            recordWordReview(targetEn, true, 2200);
+          }
+          fb.className = "p-3.5 rounded-2xl text-sm font-bold bg-emerald-50 text-emerald-800 border border-emerald-200";
+          fb.innerHTML = `Отличное произношение! Услышано: «${res.transcript}» (${res.score}%)`;
+          nextBtn.classList.remove("hidden");
+        } else {
+          fb.className = "p-3.5 rounded-2xl text-sm font-bold bg-amber-50 text-amber-800 border border-amber-200";
+          fb.innerHTML = `Распознано как «${res.transcript}» (${res.score}%). Нажмите микрофон и попробуйте ещё раз!`;
+        }
+      });
+    }
+
+    function skipToNextExercise() {
+      const currentWord = sessionState.queue[sessionState.index].word.en;
+      if (!sessionState.answeredCurrent) {
+        recordWordReview(currentWord, false, 1000);
+      }
+      nextExerciseStep();
+    }
+
+    function nextExerciseStep() {
+      sessionState.index += 1;
+      renderCurrentExercise();
+    }
+
+    function finishTrainingSession() {
+      const total = sessionState.queue.length;
+      const acc = total > 0 ? Math.round((sessionState.correctCount / total) * 100) : 100;
+
+      document.getElementById("trainActiveScreen").classList.add("hidden");
+      document.getElementById("trainSummaryScreen").classList.remove("hidden");
+
+      document.getElementById("sumTotal").textContent = total;
+      document.getElementById("sumAccuracy").textContent = `${acc}%`;
+      document.getElementById("sumUpgraded").textContent = `+${sessionState.correctCount}`;
+
+      renderDictionary();
+      renderStatistics();
+    }
+
+    /*************************************************************************
+     * 14. ADD CUSTOM WORD WORKFLOW
+     *************************************************************************/
+    function updateAddSubtopicOptions() {
+      const topic = document.getElementById("newWordTopic").value;
+      const datalist = document.getElementById("subtopicDatalist");
+      const subs = TOPIC_SCHEMA[topic] || [];
+      datalist.innerHTML = subs.map(s => `<option value="${s}">`).join("");
+    }
+
+    function autoFetchWordDetails() {
+      const en = document.getElementById("newWordEn").value.trim();
+      if (!en) {
+        showToast("Сначала введите английское слово", "info");
+        return;
+      }
+      const autoUrl = getWordPhotoUrl(en, Math.floor(Math.random() * 10));
+      document.getElementById("newWordImgUrl").value = autoUrl;
+      previewNewWordImage(autoUrl);
+      playWordPronunciation(en);
+      showToast("Подобрана стоковая фотография!", "success");
+    }
+
+    function previewNewWordImage(url) {
+      const box = document.getElementById("newWordImgPreviewBox");
+      const img = document.getElementById("newWordImgPreview");
+      if (url && url.startsWith("http")) {
+        img.src = url;
+        box.classList.remove("hidden");
+        box.classList.add("flex");
+      } else {
+        box.classList.add("hidden");
+        box.classList.remove("flex");
+      }
+    }
+
+    function handleAddWordSubmit(e) {
+      e.preventDefault();
+      const en = document.getElementById("newWordEn").value.trim();
+      const ru = document.getElementById("newWordRu").value.trim();
+      const topic = document.getElementById("newWordTopic").value;
+      const subtopic = document.getElementById("newWordSubtopic").value.trim() || (TOPIC_SCHEMA[topic]?.[0] || "Общее");
+      const example = document.getElementById("newWordExample").value.trim();
+      const customImg = document.getElementById("newWordImgUrl").value.trim();
+
+      if (!en || !ru) return;
+
+      // Add new subtopic to schema dynamically if user created a brand new subtopic
+      if (TOPIC_SCHEMA[topic] && !TOPIC_SCHEMA[topic].includes(subtopic)) {
+        TOPIC_SCHEMA[topic].push(subtopic);
+      }
+
+      const newEntry = {
+        id: `custom_${Date.now()}`,
+        en,
+        ru,
+        topic,
+        subtopic,
+        example: example || `I learned the new word "${en}" (${ru}).`,
+        customImg,
+        createdAt: Date.now()
+      };
+
+      // Remove existing duplicate if updating
+      appState.customWords = appState.customWords.filter(w => w.en.toLowerCase() !== en.toLowerCase());
+      appState.customWords.unshift(newEntry);
+
+      // Initialize progress entry
+      getWordProgress(en);
+      saveState(true);
+
+      rebuildWordMasterList();
+      renderSubtopicChips();
+      renderDictionary();
+
+      document.getElementById("addWordForm").reset();
+      previewNewWordImage("");
+      showToast(`Слово «${en}» добавлено и сохранено в Firebase!`, "success");
+      switchTab("dictionary");
+    }
+
+    /*************************************************************************
+     * 15. STATISTICS & CHARTS (DAY / WEEK / MONTH / YEAR)
+     *************************************************************************/
+    function setStatsPeriod(period) {
+      appState.settings.statsPeriod = period;
+      saveState(false);
+      renderStatistics();
+    }
+
+    function renderStatistics() {
+      const period = appState.settings.statsPeriod || "week";
+
+      // Update period button styles
+      ["day", "week", "month", "year"].forEach(p => {
+        const btn = document.getElementById(`stat-tab-${p}`);
+        if (p === period) {
+          btn.className = "stat-period-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-white text-brand-600 shadow-xs transition";
+        } else {
+          btn.className = "stat-period-btn px-2.5 py-1 rounded-lg text-xs font-bold text-slate-500 hover:text-ink transition";
+        }
+      });
+
+      const logs = appState.stats.dailyLogs || {};
+      const now = new Date();
+      let labels = [];
+      let values = [];
+      let totalReviewed = 0;
+      let totalCorrect = 0;
+      let totalAns = 0;
+
+      if (period === "day") {
+        document.getElementById("chartTitle").textContent = "Прогресс за сегодня";
+        const key = now.toISOString().slice(0, 10);
+        const todayData = logs[key] || { reviewed: 0, correct: 0, totalAnswers: 0 };
+        labels = ["Утро", "День", "Вечер", "Цель дня"];
+        values = [
+          Math.round(todayData.reviewed * 0.35),
+          Math.round(todayData.reviewed * 0.45),
+          Math.round(todayData.reviewed * 0.2),
+          appState.settings.dailyGoal || 15
+        ];
+        totalReviewed = todayData.reviewed;
+        totalCorrect = todayData.correct;
+        totalAns = todayData.totalAnswers;
+      } else if (period === "week") {
+        document.getElementById("chartTitle").textContent = "Активность за последние 7 дней";
+        const dayNames = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
+        for (let i = 6; i >= 0; i--) {
+          const d = new Date(now);
+          d.setDate(now.getDate() - i);
+          const k = d.toISOString().slice(0, 10);
+          const entry = logs[k] || { reviewed: 0, correct: 0, totalAnswers: 0 };
+          labels.push(dayNames[d.getDay()]);
+          values.push(entry.reviewed);
+          totalReviewed += entry.reviewed;
+          totalCorrect += entry.correct;
+          totalAns += entry.totalAnswers;
+        }
+      } else if (period === "month") {
+        document.getElementById("chartTitle").textContent = "Активность за 30 дней (по неделям)";
+        for (let w = 3; w >= 0; w--) {
+          let weekSum = 0;
+          for (let d = 0; d < 7; d++) {
+            const dt = new Date(now);
+            dt.setDate(now.getDate() - (w * 7 + d));
+            const k = dt.toISOString().slice(0, 10);
+            const entry = logs[k] || { reviewed: 0, correct: 0, totalAnswers: 0 };
+            weekSum += entry.reviewed;
+            totalReviewed += entry.reviewed;
+            totalCorrect += entry.correct;
+            totalAns += entry.totalAnswers;
+          }
+          labels.push(`Нед ${4 - w}`);
+          values.push(weekSum);
+        }
+      } else {
+        document.getElementById("chartTitle").textContent = "Активность за год (по месяцам)";
+        const monthNames = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
+        for (let m = 5; m >= 0; m--) {
+          const dt = new Date(now.getFullYear(), now.getMonth() - m, 1);
+          const prefix = dt.toISOString().slice(0, 7);
+          let monthSum = 0;
+          Object.entries(logs).forEach(([k, v]) => {
+            if (k.startsWith(prefix)) {
+              monthSum += v.reviewed || 0;
+              totalReviewed += v.reviewed || 0;
+              totalCorrect += v.correct || 0;
+              totalAns += v.totalAnswers || 0;
+            }
+          });
+          labels.push(monthNames[dt.getMonth()]);
+          values.push(monthSum);
+        }
+      }
+
+      // Compute overall strength breakdown
+      let strong = 0, medium = 0, weak = 0;
+      ALL_WORDS.forEach(w => {
+        const lvl = computeEffectiveStrength(w.en).level;
+        if (lvl === "strong") strong++;
+        else if (lvl === "medium") medium++;
+        else weak++;
+      });
+
+      const totalWords = Math.max(1, ALL_WORDS.length);
+      document.getElementById("barStrongPct").style.width = `${Math.max(3, (strong / totalWords) * 100)}%`;
+      document.getElementById("barMediumPct").style.width = `${Math.max(4, (medium / totalWords) * 100)}%`;
+      document.getElementById("barWeakPct").style.width = `${Math.max(5, (weak / totalWords) * 100)}%`;
+
+      document.getElementById("statReviewsCount").textContent = totalReviewed;
+      document.getElementById("statStrongTotal").textContent = strong;
+      document.getElementById("statAvgAccuracy").textContent = totalAns > 0 ? `${Math.round((totalCorrect / totalAns) * 100)}%` : "100%";
+      document.getElementById("statStreakDays").textContent = `${appState.stats.streakDays || 1} дн.`;
+
+      drawBarChart(labels, values);
+    }
+
+    function drawBarChart(labels, values) {
+      const canvas = document.getElementById("statsChartCanvas");
+      if (!canvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.parentElement.getBoundingClientRect();
+      canvas.width = (rect.width - 24) * dpr;
+      canvas.height = (rect.height - 24) * dpr;
+
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+      const width = rect.width - 24;
+      const height = rect.height - 24;
+
+      ctx.clearRect(0, 0, width, height);
+
+      const maxVal = Math.max(15, ...values);
+      const padBottom = 24;
+      const padTop = 18;
+      const chartH = height - padBottom - padTop;
+      const barWidth = Math.min(36, (width / labels.length) * 0.52);
+      const step = width / labels.length;
+
+      // Horizontal grid lines
+      ctx.strokeStyle = "#E2E8F0";
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 3; i++) {
+        const y = padTop + (chartH / 3) * i;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+      }
+
+      // Draw bars
+      labels.forEach((lbl, idx) => {
+        const val = values[idx] || 0;
+        const barH = Math.max(4, (val / maxVal) * chartH);
+        const x = idx * step + (step - barWidth) / 2;
+        const y = padTop + chartH - barH;
+
+        ctx.fillStyle = val > 0 ? "#1A73E8" : "#CBD5E1";
+        ctx.beginPath();
+        ctx.roundRect(x, y, barWidth, barH, [6, 6, 2, 2]);
+        ctx.fill();
+
+        // Value label above bar
+        ctx.fillStyle = "#111827";
+        ctx.font = "700 11px Inter, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(String(val), x + barWidth / 2, y - 5);
+
+        // Axis label
+        ctx.fillStyle = "#64748B";
+        ctx.font = "600 11px Inter, sans-serif";
+        ctx.fillText(lbl, x + barWidth / 2, height - 6);
+      });
+    }
+
+    /*************************************************************************
+     * 16. STUDY PLAN & NAVIGATION TABS
+     *************************************************************************/
+    function updateDailyGoal(val) {
+      appState.settings.dailyGoal = Number(val);
+      document.getElementById("dailyGoalValueLabel").textContent = `${val} слов / день`;
+      saveState(true);
+    }
+
+    function switchTab(tabName) {
+      appState.settings.activeTab = tabName;
+      saveState(false);
+
+      ["dictionary", "train", "add", "stats", "plan"].forEach(t => {
+        const view = document.getElementById(`view-${t}`);
+        const nav = document.getElementById(`nav-${t}`);
+        if (t === tabName) {
+          view.classList.remove("hidden");
+          nav.classList.remove("text-slate-500");
+          nav.classList.add("text-brand-600");
+        } else {
+          view.classList.add("hidden");
+          nav.classList.add("text-slate-500");
+          nav.classList.remove("text-brand-600");
+        }
+      });
+
+      if (tabName === "stats") {
+        setTimeout(renderStatistics, 50);
+      }
+    }
+
+    function showToast(message, type = "info") {
+      const container = document.getElementById("toastContainer");
+      const toast = document.createElement("div");
+      const colors = type === "success"
+        ? "bg-emerald-900 text-white"
+        : type === "error"
+          ? "bg-rose-900 text-white"
+          : "bg-slate-900 text-white";
+
+      toast.className = `${colors} px-4 py-2.5 rounded-2xl text-xs font-bold shadow-lg flex items-center justify-center text-center transition-opacity duration-300`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = "0";
+        setTimeout(() => toast.remove(), 300);
+      }, 2600);
+    }
+
+    /*************************************************************************
+     * 17. BOOTSTRAP APPLICATION ON LOAD
+     *************************************************************************/
+    window.addEventListener("DOMContentLoaded", () => {
+      // Update streak counter
+      const today = new Date().toISOString().slice(0, 10);
+      if (appState.stats.lastActiveDate !== today) {
+        const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+        appState.stats.streakDays = appState.stats.lastActiveDate === yesterday
+          ? (appState.stats.streakDays || 1) + 1
+          : 1;
+        appState.stats.lastActiveDate = today;
+      }
+
+      // Restore daily goal slider
+      const goalVal = appState.settings.dailyGoal || 15;
+      document.getElementById("dailyGoalSlider").value = goalVal;
+      document.getElementById("dailyGoalValueLabel").textContent = `${goalVal} слов / день`;
+
+      rebuildWordMasterList();
+      initFilterControlsUI();
+      renderDictionary();
+      updateBadgesAndCounters();
+      switchTab(appState.settings.activeTab || "dictionary");
+
+      // Sync with Firebase Realtime Database & Firestore
+      pullFromFirebaseOnBoot();
+    });
+
+    window.addEventListener("resize", () => {
+      if (appState.settings.activeTab === "stats") {
+        renderStatistics();
+      }
+    });
+  </script>
+<style>
+.material-icons-round{flex:none}
+input::-webkit-calendar-picker-indicator{display:none!important}
+.str-pill{padding:10px 6px!important}.str-pill>div:first-child{flex-direction:column;align-items:flex-start!important;gap:4px}
+#view-dictionary div.fixed.bottom-20{position:static;transform:none;width:100%;max-width:none;margin-top:12px}
+#loadMoreWrapper button{width:100%;padding:14px;border-radius:999px}
+nav>div{grid-template-columns:repeat(6,1fr)!important;gap:0!important;padding-left:0!important;padding-right:0!important}
+.wpSheet{position:fixed;inset:0;z-index:70;background:#0008;display:none;align-items:flex-end;justify-content:center}
+.wpSheet>div{width:100%;max-width:480px;max-height:80vh;max-height:80dvh;overflow:auto;background:#fff;color:#111827;border-radius:24px 24px 0 0;padding:0 16px calc(20px + env(safe-area-inset-bottom));animation:wpUp .28s cubic-bezier(.2,.8,.2,1)}
+#wpPick{z-index:80}
+.wpHead{position:sticky;top:0;background:inherit;display:flex;justify-content:space-between;align-items:center;padding:14px 4px;font-weight:700;font-size:18px}
+.wpSheet .wpHead button{width:40px;height:40px;margin:0;padding:0;flex:none;border-radius:50%;background:#eef1f6;color:#111827}
+.wpOpt{display:block;width:100%;text-align:left;padding:14px;border-radius:14px;font-weight:600}
+.wpOpt[aria-selected=true]{background:var(--soft);color:var(--a)}
+.wpSel{display:flex;justify-content:space-between;gap:8px;width:100%;margin-top:4px;padding:12px 14px;border-radius:14px;border:1px solid #cbd5e1;background:#fff;color:#111827;font-weight:600;text-align:left}
+.wpSel::after{content:"▾"}
+#view-topics{display:grid;grid-template-columns:1fr 1fr;gap:12px}#view-topics.hidden{display:none}
+#view-topics button{border-radius:22px;overflow:hidden;background:#fff;color:#111827;text-align:left;box-shadow:0 4px 16px #0f172a12}
+#view-topics img{width:100%;height:100px;object-fit:cover}
+#view-topics span{display:block;padding:10px 12px;font-weight:700;font-size:14px;line-height:1.25}
+[data-theme=dark] :is(.wpSheet>div,.wpSel,#view-topics button){background:#1a2233;color:#e6ebf5}
+@keyframes wpUp{from{transform:translateY(100%)}}
+@keyframes wpIn{from{opacity:0;transform:translateY(12px)}}
+section:not(.hidden),#exerciseCard>*,#toastContainer>*{animation:wpIn .3s ease-out}
+#modalWordImg{animation:wpIn .35s ease}
+button{transition:transform .15s,background-color .2s,color .2s}button:active{transform:scale(.96)}
+#sessionProgressBar{transition:width .4s ease}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+:root{--a:#4353d6;--soft:#e9ecff}
+[data-accent=green]{--a:#0f7b5f;--soft:#dcf5ec}[data-accent=purple]{--a:#7c3aed;--soft:#efe7ff}[data-accent=orange]{--a:#c2540a;--soft:#ffeada}[data-accent=pink]{--a:#c0266a;--soft:#ffe4ef}
+.bg-brand-600,.bg-brand-500,#wpGear{background-color:var(--a)!important}
+.text-brand-600,.text-brand-700{color:var(--a)!important}
+.bg-brand-50,.bg-brand-100{background-color:var(--soft)!important}
+.border-brand-600,.border-brand-500{border-color:var(--a)!important}
+body{overflow-x:hidden}
+main,section,input{min-width:0;max-width:100%}
+section input:not([type=checkbox]){width:100%}
+#view-dictionary>div.rounded-2xl,#view-dictionary .card-shadow{border-radius:22px;border-color:transparent}
+[data-size=big]{font-size:18px}
+[data-thumbs=off] .w-20.h-14{display:none}
+.w-20.h-14{width:3.5rem;height:3.5rem}
+#view-dictionary .truncate{white-space:normal;overflow-wrap:break-word;line-height:1.25}#view-dictionary button.truncate{font-size:15px}
+#wpDay{display:flex;gap:14px;align-items:center;width:100%;text-align:left;padding:16px;border-radius:24px;background:var(--a);color:#fff}
+#wpDay img{width:96px;height:96px;object-fit:cover;border-radius:18px;background:#fff}
+#wpDay b{display:block;font-size:26px}
+#wpGal{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}
+#wpGal img{width:100%;height:64px;object-fit:cover;border-radius:12px}
+*{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
+input,textarea{-webkit-user-select:text;user-select:text}
+input,select,textarea{font-size:16px!important}
+img{-webkit-user-drag:none;pointer-events:none}
+:focus:not(:focus-visible){outline:none}
+html,body{overscroll-behavior:none}
+#syncDot,#forceSyncBtn{display:none!important}
+.card-shadow{box-shadow:0 4px 16px #0f172a0d}
+html[data-theme=dark]{color-scheme:dark}
+[data-theme=dark] body,[data-theme=dark] .bg-slate-50{background:#101624!important;color:#e6ebf5!important}
+[data-theme=dark] :is(.bg-white,header,nav,[class*="bg-white/"]){background:#1a2233!important;border-color:#2c3750!important}
+[data-theme=dark] :is(.bg-slate-100,.bg-slate-200,.bg-brand-50,.bg-emerald-50,.bg-amber-50,.bg-rose-50,.bg-purple-50,.bg-indigo-50,.bg-blue-50){background:#252f45!important}
+[data-theme=dark] :is(.text-ink,.text-slate-900,.text-slate-800,.text-slate-700,.text-slate-600,input,select,textarea){color:#e6ebf5!important}
+[data-theme=dark] :is(.text-slate-500,.text-slate-400){color:#9aa6bd!important}
+[data-theme=dark] :is(input,select,textarea){background:#252f45!important}
+[data-theme=dark] [class*="border"]{border-color:#2c3750}
+[data-theme=sepia] body,[data-theme=sepia] .bg-slate-50{background:#f3ead8!important}
+[data-theme=sepia] :is(.bg-white,header,nav,[class*="bg-white/"]){background:#fbf5e9!important}
+#wpGear{width:40px;height:40px;flex:none;border-radius:14px;color:#fff;font-size:22px}
+#wpSet label{display:block;margin-top:12px;font-weight:600}
+#wpSet>div>button{width:100%;margin-top:14px;padding:12px;border-radius:14px;background:var(--soft);color:var(--a);font-weight:700}
+</style>
+<div id="wpPick" class="wpSheet"><div></div></div>
+<button id="wpGear" aria-label="Настройки">⚙</button>
+<div id="wpSet" class="wpSheet"><div>
+<div class="wpHead">Настройки<button id="wpX" aria-label="Закрыть">✕</button></div>
+<label>Тема<select data-k="theme"><option value="light">Светлая</option><option value="dark">Тёмная</option><option value="sepia">Тёплая</option></select></label>
+<label>Цвет<select data-k="accent"><option value="blue">Синий</option><option value="green">Зелёный</option><option value="purple">Фиолетовый</option><option value="orange">Оранжевый</option><option value="pink">Розовый</option></select></label>
+<label>Размер текста<select data-k="size"><option value="normal">Обычный</option><option value="big">Крупный</option></select></label>
+<label>Картинки в списке<select data-k="thumbs"><option value="on">Показывать</option><option value="off">Скрыть</option></select></label>
+<label>Слов в тренировке<select data-k="count"><option>5</option><option>10</option><option>15</option><option>20</option></select></label>
+<label>Голос<select data-k="voice" id="wpVoice"></select></label>
+<label>Скорость<select data-k="rate"><option value="1">Обычная</option><option value="0.75">Медленная</option><option value="0.5">Очень медленная</option><option value="1.2">Быстрая</option></select></label>
+<label>Картинки<select data-k="pics"><option value="photo">Стоковые фото</option><option value="emoji">Рисунки (без интернета)</option></select></label>
+<button id="wpTest">Прослушать пример</button><button id="wpClose">Готово</button>
+</div></div>
+<script>
+(()=>{
+let ui={theme:'light',voice:'human',rate:'1',pics:'photo',accent:'blue',size:'normal',thumbs:'on',count:'10'};
+try{Object.assign(ui,JSON.parse(localStorage.getItem('wp_ui')||'{}'))}catch(e){}
+const E={};
+("apple🍎 airplane✈️ airport🛫 alarm⏰ ambulance🚑 ankle🦶 ant🐜 arm💪 armchair🛋️ art🎨 artist🧑‍🎨 baby👶 backpack🎒 bag👜 ball⚽ banana🍌 baseball⚾ basketball🏀 bathroom🛁 battery🔋 beach🏖️ bear🐻 bed🛏️ bee🐝 beetle🪲 bell🔔 bicycle🚲 bike🚲 bird🐦 birthday🎂 black⬛ blue🟦 boat⛵ book📘 bookcase📚 boot🥾 bowl🥣 box📦 boy👦 bread🍞 breakfast🍳 bridge🌉 brother👦 brush🖌️ bug🐛 building🏢 bus🚌 butter🧈 button🔘 cake🍰 calendar📅 camel🐫 camera📷 candy🍬 cap🧢 car🚗 carrot🥕 castle🏰 cat🐱 chair🪑 cheese🧀 chicken🐔 child🧒 chocolate🍫 cinema🎦 circus🎪 city🏙️ clock🕰️ cloud☁️ clown🤡 coat🧥 code💻 coffee☕ coin🪙 cold🥶 comb🪮 computer🖥️ cook🧑‍🍳 cookie🍪 cow🐄 cowboy🤠 crocodile🐊 crown👑 cry😢 cup☕ cupcake🧁 dance💃 desert🏜️ device📱 dish🍽️ doctor🧑‍⚕️ dog🐶 dollar💵 dolphin🐬 door🚪 dove🕊️ dragon🐉 dress👗 drink🥤 drum🥁 ear👂 earth🌍 egg🥚 eight8️⃣ elephant🐘 email📧 eye👁️ face🙂 factory🏭 family👪 farm🚜 fire🔥 firefighter🧑‍🚒 fish🐟 flag🚩 flashlight🔦 flower🌸 fog🌫️ food🍲 foot🦶 football🏈 forest🌲 fork🍴 fox🦊 fridge🧊 frog🐸 fruit🍇 game🎮 garbage🗑️ gift🎁 giraffe🦒 girl👧 glass🥛 glasses👓 glove🧤 goal🥅 golf⛳ grandfather👴 grandmother👵 grass🌿 guitar🎸 hair💇 half🌓 hamburger🍔 hand✋ happy😊 hat🎩 head🗣️ headphones🎧 heart❤️ helmet⛑️ hen🐔 hippo🦛 horse🐴 hospital🏥 hot🥵 hotel🏨 house🏠 ice🧊 igloo🛖 island🏝️ jacket🧥 jar🫙 jeans👖 jet🛩️ juice🧃 key🔑 keyboard⌨️ king🤴 kite🪁 knee🦵 knife🔪 lamb🐑 lamp💡 laptop💻 laugh😂 leaf🍃 leg🦵 library📚 light💡 lion🦁 lunch🥪 map🗺️ medal🏅 mermaid🧜 metal🔩 microphone🎤 milk🥛 mirror🪞 money💰 monkey🐒 moon🌙 mosquito🦟 mountain⛰️ mouse🐭 mouth👄 movie🎬 muscle💪 museum🏛️ music🎵 neck🧣 night🌃 nine9️⃣ notebook📓 nurse🧑‍⚕️ ocean🌊 octopus🐙 onion🧅 orange🍊 owl🦉 paint🖌️ pan🍳 panda🐼 paper📄 parent👪 passport🛂 pen🖊️ pencil✏️ phone📱 piano🎹 picture🖼️ pillow🛌 pineapple🍍 pizza🍕 plane✈️ planet🪐 plant🪴 plate🍽️ popcorn🍿 potato🥔 printer🖨️ puzzle🧩 rabbit🐰 radio📻 rain🌧️ rainforest🌴 rat🐀 rattlesnake🐍 restaurant🍽️ rice🍚 ring💍 river🏞️ road🛣️ robot🤖 rock🪨 rope🪢 rugby🏉 run🏃 sad😞 salad🥗 salt🧂 sandal👡 sandwich🥪 saxophone🎷 school🏫 scientist🧑‍🔬 scissors✂️ scorpion🦂 sea🌊 shark🦈 sheep🐑 shell🐚 ship🚢 shirt👕 shoe👟 shop🏪 shower🚿 sing🎤 skateboard🛹 ski🎿 sky🌤️ sleep😴 sloth🦥 smartphone📱 smile😄 snack🍿 snake🐍 snow❄️ soap🧼 sock🧦 sofa🛋️ spider🕷️ spoon🥄 stadium🏟️ star⭐ statue🗽 sugar🍬 suitcase🧳 summer🌞 sun☀️ surf🏄 swan🦢 swim🏊 swimsuit🩱 table🍽️ tablet💊 taxi🚕 tea🍵 teacher🧑‍🏫 telephone☎️ telescope🔭 television📺 temple🛕 tennis🎾 tent⛺ thread🧵 ticket🎫 tiger🐯 tire🛞 toe🦶 tomato🍅 tooth🦷 toothbrush🪥 tornado🌪️ tortoise🐢 toy🧸 train🚆 tram🚋 tree🌳 trophy🏆 trumpet🎺 tunnel🚇 turtle🐢 umbrella☂️ vase🏺 vegetable🥦 violin🎻 volcano🌋 volleyball🏐 wagon🚃 wallet👛 watch⌚ water💧 wave🌊 whale🐋 whistle😗 wind💨 window🪟 winter⛄ wolf🐺 wood🪵 write✍️ zebra🦓").split(' ').forEach(p=>{const m=p.match(/^([a-z]+)(.+)$/);if(m)E[m[1]]=m[2]});
+const urls=new Map(),photos={};
+const svg=(w,i)=>{const t=E[w]||TE[(typeof ALL_WORDS!=='undefined'&&ALL_WORDS.find(x=>x.en===w)?.topic||'').split(' (')[0]]||w[0].toUpperCase(),u='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 280" data-n="${i}-${hashString(w)}"><rect width="400" height="280" fill="#dbe4ff"/><circle cx="200" cy="140" r="105" fill="#fff"/><text x="200" y="183" font-size="120" text-anchor="middle" fill="#3b4cca">${t}</text></svg>`);urls.set(u,{w,i});return u};
+const json=u=>fetch(u).then(r=>r.json()).catch(()=>({}));
+const TE={'Дом и мебель':'🏠','Еда и напитки':'🍎','Природа и животные':'🌿','Технологии и интернет':'💻','Школа и наука':'📚','Город, транспорт и путешествия':'🧭','Человек, одежда и здоровье':'🧑','Спорт и хобби':'⚽','Действия и глаголы':'🏃','Качества и описания':'✨','Время, числа и основа':'⏰'};
+const T={pan:'Frying pan',rock:'Rock (geology)',cap:'Baseball cap',ring:'Ring (jewellery)',glass:'Drinking glass',key:'Lock and key',shell:'Seashell',orange:'Orange (fruit)',jet:'Jet aircraft',tablet:'Tablet computer',bug:'Beetle',light:'Electric light',brush:'Paintbrush',shop:'Retail',device:'Gadget'};
+const find=w=>photos[w]??=Promise.all([
+ json('https://en.wikipedia.org/api/rest_v1/page/summary/'+encodeURIComponent(T[w]||w)),
+ json('https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url&iiurlwidth=500&gsrsearch='+encodeURIComponent('filetype:bitmap intitle:"'+(T[w]||w)+'"'))
+]).then(([a,c])=>{const l=[a.type==='standard'&&a.thumbnail?.source,...Object.values(c.query?.pages||{}).sort((x,y)=>x.index-y.index).map(x=>x.imageinfo?.[0]?.thumburl)].filter(Boolean);if(!l.length)delete photos[w];return l});
+getWordPhotoUrl=(w,i=0,c='')=>c&&c.trim().startsWith('http')?c.trim():svg(w.toLowerCase(),i||0);
+handleImgError=(img,w)=>{img.onerror=null;img.src=svg(w.toLowerCase(),0);urls.delete(img.src)};
+function photo(img){const src=img.getAttribute('src'),m=urls.get(src);if(ui.pics!=='photo'||!m||!E[m.w])return;
+ find(m.w).then(l=>{if(!l.length||img.getAttribute('src')!==src)return;const t=new Image();t.onload=()=>{if(img.getAttribute('src')===src)img.src=t.src};t.src=l[m.i%l.length]})}
+new MutationObserver(m=>m.forEach(r=>{if(r.type==='attributes')photo(r.target);else r.addedNodes.forEach(n=>{if(n.nodeType===1)(n.matches('img')?[n]:n.querySelectorAll('img')).forEach(photo)})})).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['src']});
+
+const us={};
+function tts(w){if(!window.speechSynthesis)return;speechSynthesis.cancel();const male=ui.voice==='male',u=new SpeechSynthesisUtterance(w),l=speechSynthesis.getVoices().filter(v=>/en[-_]US/i.test(v.lang));
+ const v=l.find(v=>(male?/\bmale\b|david|guy|alex|fred/i:/female|samantha|zira|jenny|aria/i).test(v.name))||l[0];if(v)u.voice=v;u.lang='en-US';u.pitch=male?0.65:1.1;u.rate=+ui.rate;speechSynthesis.speak(u)}
+let audio;
+playWordPronunciation=async w=>{w=w.toLowerCase();audio?.pause();if(ui.voice!=='human')return tts(w);
+ try{us[w]??=await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent(w)).then(r=>r.json()).then(d=>d[0].phonetics.find(x=>/-us\.mp3$/.test(x.audio||''))?.audio||'');
+  if(!us[w])return tts(w);audio=new Audio(us[w]);audio.playbackRate=+ui.rate;await audio.play()}catch(e){tts(w)}};
+
+let recent=[];
+const mix=a=>a.map(x=>[Math.random(),x]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
+startTrainingSession=(mode='smart',custom=null)=>{
+ switchTab('train');
+ let pool=custom?[...custom]:[...(currentFilteredWords.length?currentFilteredWords:ALL_WORDS)];
+ if(!custom){
+  const ok=pool.filter(w=>(w.isCustom||CORE_TRANSLATIONS[w.en])&&(mode!=='picture'||E[w.en]||w.customImg));
+  if(ok.length)pool=ok;else if(mode==='picture')pool=ALL_WORDS.filter(w=>E[w.en]);
+  const fresh=pool.filter(w=>!recent.includes(w.en));if(fresh.length>=10)pool=fresh;
+  pool=mix(pool).sort((a,b)=>computeEffectiveStrength(a.en).score-computeEffectiveStrength(b.en).score).slice(0,+ui.count);
+  recent=[...pool.map(w=>w.en),...recent].slice(0,60)}
+ const types={smart:['picture','translate_en','speaking','listen','translate_ru'],picture:['picture'],speaking:['speaking']}[mode]||['translate_en','translate_ru'];
+ sessionState={active:true,mode,queue:pool.map((word,i)=>{let type=types[i%types.length];if(type==='picture'&&!E[word.en]&&!word.customImg)type='translate_en';return{word,type}}),index:0,correctCount:0,cardStartTime:Date.now(),answeredCurrent:false};
+ ['Setup','Summary'].forEach(n=>document.getElementById('train'+n+'Screen').classList.add('hidden'));
+ document.getElementById('trainActiveScreen').classList.remove('hidden');renderCurrentExercise()};
+
+const $=id=>document.getElementById(id);
+const theme=()=>Object.assign(document.documentElement.dataset,{theme:ui.theme,accent:ui.accent,size:ui.size,thumbs:ui.thumbs});
+if(!['human','female','male'].includes(ui.voice))ui.voice='human';
+$('wpVoice').replaceChildren(new Option('Живая запись, американская','human'),new Option('Женский','female'),new Option('Мужской','male'));
+document.querySelectorAll('#wpSet select').forEach(s=>{s.value=ui[s.dataset.k];s.onchange=()=>{ui[s.dataset.k]=s.value;try{localStorage.setItem('wp_ui',JSON.stringify(ui))}catch(e){}theme();if(s.dataset.k==='pics')renderDictionary()}});
+$('wpGear').onclick=()=>$('wpSet').style.display='flex';
+$('wpClose').onclick=$('wpX').onclick=()=>$('wpSet').style.display='none';
+document.querySelectorAll('.wpSheet').forEach(s=>s.addEventListener('click',e=>{if(e.target===s)s.style.display='none'}));
+function pick(sel,title){const box=$('wpPick').firstElementChild,h=document.createElement('div'),x=document.createElement('button');h.className='wpHead';x.textContent='✕';x.onclick=()=>$('wpPick').style.display='none';h.append(title,x);
+ box.replaceChildren(h,...[...sel.options].map(o=>{const b=document.createElement('button');b.className='wpOpt';b.textContent=o.text;b.setAttribute('aria-selected',o.selected);b.onclick=()=>{sel.value=o.value;sel.dispatchEvent(new Event('change',{bubbles:true}));$('wpPick').style.display='none'};return b}));$('wpPick').style.display='flex'}
+function dress(){document.querySelectorAll('select').forEach(s=>{if(!s.wp){const b=s.wp=document.createElement('button');b.type='button';b.className='wpSel';s.style.display='none';s.after(b);b.onclick=e=>{e.preventDefault();pick(s,s.closest('label')?.firstChild.textContent||s.previousElementSibling?.textContent||'Выберите')}}
+ const t=s.selectedOptions[0]?.text||'';if(s.wp.textContent!==t)s.wp.textContent=t})}
+dress();setInterval(dress,400);
+// topics tab
+const view=document.createElement('section');view.id='view-topics';view.className='hidden';$('view-dictionary').after(view);
+const tab=$('nav-dictionary').cloneNode(true);tab.id='nav-topics';tab.children[0].textContent='category';tab.children[1].textContent='Темы';tab.classList.replace('text-brand-600','text-slate-500');$('nav-dictionary').after(tab);
+const reps=['house','fruit','forest','laptop','school','city','family','football','run','happy','clock'];
+function topics(){view.replaceChildren(...Object.keys(TOPIC_SCHEMA).map((name,i)=>{const b=document.createElement('button'),m=new Image(),t=document.createElement('span');m.src=getWordPhotoUrl(reps[i]);t.textContent=name.split(' (')[0];b.append(m,t);
+ b.onclick=()=>{const s=document.querySelector('select[onchange*="handleTopicChange"]');if(s)s.value=name;handleTopicChange(name);switchTab('dictionary');scrollTo({top:0,behavior:'smooth'})};return b}))}
+const go=switchTab;switchTab=n=>{const on=n==='topics';go(on?'dictionary':n);view.classList.toggle('hidden',!on);tab.classList.toggle('text-brand-600',on);tab.classList.toggle('text-slate-500',!on);
+ if(on){$('view-dictionary').classList.add('hidden');$('nav-dictionary').classList.replace('text-brand-600','text-slate-500');if(!view.children.length)topics();scrollTo(0,0)}};
+tab.onclick=()=>switchTab('topics');
+const more=document.querySelector('#loadMoreWrapper button');if(more)more.textContent='Продолжить';
+$('wpTest').onclick=()=>playWordPronunciation('apple');
+['gesturestart','dblclick','contextmenu'].forEach(t=>document.addEventListener(t,e=>{if(!e.target.closest('input,textarea'))e.preventDefault()},{passive:false}));
+document.addEventListener('touchmove',e=>{if(e.touches.length>1)e.preventDefault()},{passive:false});
+theme();
+const gear=$('wpGear');$('forceSyncBtn')?.after(gear);
+const lab=$('syncLabel');if(lab){lab.textContent='Учим английский · v4';new MutationObserver(()=>{if(!lab.textContent.includes('v4'))lab.textContent='Учим английский · v4'}).observe(lab,{childList:true})}
+const toast=showToast;showToast=(m,t)=>{if(/Firebase/i.test(m))return;$('toastContainer').replaceChildren();toast(m,t)};
+document.querySelectorAll('#view-add p').forEach(e=>{if(e.textContent.includes('Firebase'))e.textContent='Слово появится в вашем словаре'});
+document.querySelectorAll('#view-add button').forEach(e=>{if(e.textContent.includes('Firebase'))e.textContent='Сохранить слово'});
+document.querySelector('#view-add .flex.gap-2')?.classList.add('flex-wrap');
+const open_=openWordModal;openWordModal=en=>{open_(en);
+ const w=ALL_WORDS.find(x=>x.en===en),img=$('modalWordImg'),lbl=[...document.querySelectorAll('span,p,div,h4')].find(e=>!e.children.length&&/пример в контексте/i.test(e.textContent));
+ if(lbl)lbl.parentElement.style.display=w?.isCustom?'':'none';
+ let g=$('wpGal');if(!g){g=document.createElement('div');g.id='wpGal';img.parentElement.after(g)}g.replaceChildren();g.dataset.w=en;
+ if(ui.pics==='photo'&&E[en])find(en).then(l=>{if(g.dataset.w!==en)return;g.replaceChildren(...l.slice(0,8).map((u,i)=>{const b=document.createElement('button'),m=new Image();m.src=u;m.onerror=()=>b.remove();b.append(m);b.onclick=()=>{getWordProgress(en).photoIndex=i;saveState(true);img.src=u};return b}))})};
+function day(){const l=ALL_WORDS.filter(w=>E[w.en]&&CORE_TRANSLATIONS[w.en]);if(!l.length||$('wpDay'))return;
+ const w=l[Math.floor(Date.now()/864e5)%l.length],b=document.createElement('button'),m=new Image(),t=document.createElement('span');b.id='wpDay';
+ t.append('Слово дня',Object.assign(document.createElement('b'),{textContent:w.en}),w.ru);m.src=getWordPhotoUrl(w.en);b.append(m,t);
+ b.onclick=()=>{playWordPronunciation(w.en);openWordModal(w.en)};$('view-dictionary').prepend(b)}
+addEventListener('load',()=>setTimeout(()=>{renderDictionary();day()},100));
+})();
+</script>
+</body>
+</html>
