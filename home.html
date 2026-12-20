@@ -13,7 +13,7 @@
     
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getFirestore, collection, query, orderBy, getDocs, doc, updateDoc, increment } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { initializeFirestore, collection, query, orderBy, getDocs, doc, updateDoc, increment } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyANXc2iamJlauk-xsFYiITOBYBh1sUCKqU",
@@ -26,8 +26,163 @@
             measurementId: "G-ZY8PQ2DXE3"
         };
 
-        const app = initializeApp(firebaseConfig);
-        const db = getFirestore(app);
+        let app = null;
+        let db = null;
+
+        // === КОНСОЛЬ ОШИБОК ===
+        const debugLogs = [];
+
+        function escapeHTML(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        function escapeJsAttr(str) {
+            if (str === null || str === undefined) return '';
+            return String(str)
+                .replace(/\\/g, '\\\\')
+                .replace(/'/g, "\\'")
+                .replace(/"/g, '\\"')
+                .replace(/\n/g, '\\n')
+                .replace(/\r/g, '\\r');
+        }
+
+        function formatErrorText(err) {
+            if (!err) return 'Неизвестная ошибка';
+            const code = err.code ? `[${err.code}] ` : '';
+            const msg = err.message ? err.message : String(err);
+            return code + msg;
+        }
+
+        function isOfflineLikeError(errText) {
+            return /offline|unavailable|network|timed out|timeout|failed to fetch/i.test(errText || '');
+        }
+
+        function renderDebugConsole() {
+            const listEl = document.getElementById('debug-console-list');
+            const panelEl = document.getElementById('debug-console-panel');
+            const footerEl = document.querySelector('footer');
+            if (!listEl) return;
+
+            if (debugLogs.length > 0) {
+                if (footerEl) footerEl.classList.add('has-errors');
+                if (panelEl) panelEl.classList.add('has-errors');
+                listEl.innerHTML = debugLogs
+                    .slice(-30)
+                    .map(item => `<div class="debug-log-line">${escapeHTML(item)}</div>`)
+                    .join('');
+            } else {
+                if (footerEl) footerEl.classList.remove('has-errors');
+                if (panelEl) panelEl.classList.remove('has-errors');
+                listEl.innerHTML = `<div class="debug-log-empty">Ошибок в консоли не зафиксировано.</div>`;
+            }
+        }
+
+        function pushDebugError(text) {
+            const stamp = new Date().toLocaleTimeString('ru-RU', { hour12: false });
+            debugLogs.push(`[${stamp}] ${text}`);
+            renderDebugConsole();
+        }
+
+        window.toggleDebugConsole = function() {
+            const panel = document.getElementById('debug-console-panel');
+            if (!panel) return;
+            panel.classList.toggle('open');
+            renderDebugConsole();
+        };
+
+        window.clearDebugConsole = function() {
+            debugLogs.length = 0;
+            renderDebugConsole();
+        };
+
+        window.addEventListener('error', (event) => {
+            const detail = event.message || (event.error && event.error.message) || 'Ошибка скрипта';
+            const loc = event.filename ? ` (${event.filename.split('/').pop()}:${event.lineno || 0})` : '';
+            pushDebugError(detail + loc);
+        });
+
+        window.addEventListener('unhandledrejection', (event) => {
+            const reason = event.reason && event.reason.message ? event.reason.message : String(event.reason || 'Promise rejection');
+            pushDebugError('Promise: ' + reason);
+        });
+
+        try {
+            app = initializeApp(firebaseConfig);
+            db = initializeFirestore(app, {
+                experimentalAutoDetectLongPolling: true,
+                useFetchStreams: false
+            });
+        } catch (err) {
+            pushDebugError('Firebase init error: ' + formatErrorText(err));
+        }
+
+        // === ОЧЕРЕДЬ, РЕТРАИ И КЭШ ===
+        const siteQueue = [];
+        let siteQueueTimer = null;
+        let siteQueueBusy = false;
+
+        function sleep(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+
+        async function fetchWithRetry(taskFn, label, retries = 2) {
+            let lastErr = null;
+            for (let attempt = 0; attempt <= retries; attempt++) {
+                try {
+                    return await taskFn();
+                } catch (err) {
+                    lastErr = err;
+                    if (attempt < retries) {
+                        const backoff = 600 * Math.pow(1.8, attempt);
+                        pushDebugError(`${label}: повтор ${attempt + 1}/${retries} через ${Math.round(backoff)}мс`);
+                        await sleep(backoff);
+                    }
+                }
+            }
+            throw lastErr;
+        }
+
+        function enqueueSiteTask(key, fn, { highPriority = false, delayAfter = 550 } = {}) {
+            const idx = siteQueue.findIndex(item => item.key === key);
+            if (idx !== -1) {
+                if (!highPriority) return;
+                const [item] = siteQueue.splice(idx, 1);
+                item.delayAfter = delayAfter;
+                siteQueue.unshift(item);
+                runSiteQueue();
+                return;
+            }
+            siteQueue.push({ key, fn, delayAfter });
+            if (highPriority) {
+                const moved = siteQueue.pop();
+                siteQueue.unshift(moved);
+            }
+            runSiteQueue();
+        }
+
+        async function runSiteQueue() {
+            if (siteQueueBusy || siteQueueTimer) return;
+            const entry = siteQueue.shift();
+            if (!entry) return;
+            siteQueueBusy = true;
+            try {
+                await entry.fn();
+            } finally {
+                siteQueueBusy = false;
+                if (siteQueue.length > 0) {
+                    siteQueueTimer = setTimeout(() => {
+                        siteQueueTimer = null;
+                        runSiteQueue();
+                    }, Math.max(200, entry.delayAfter || 0));
+                }
+            }
+        }
 
         // === ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ===
         const viewedPosts = new Set();
@@ -40,16 +195,8 @@
         let currentDocsCache = [];
         let activeVideoForDownload = '';
         const sectionCache = new Map();
-
-        function escapeHTML(str) {
-            if (!str) return '';
-            return String(str)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#039;');
-        }
+        let aboutCache = '';
+        let quotesCache = [];
 
         function isValidURL(url) {
             if (!url) return false;
@@ -72,14 +219,17 @@
 
             try {
                 const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${targetLang}&dt=t&q=${encodeURIComponent(text)}`;
-                const res = await fetch(url);
+                const res = await fetchWithRetry(() => fetch(url), 'translate', 1);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const data = await res.json();
                 if (data && data[0]) {
                     const result = data[0].map(item => item[0]).join('');
                     translationCache.set(cacheKey, result);
                     return result;
                 }
-            } catch (e) { console.warn("Translate error:", e); }
+            } catch (e) {
+                pushDebugError('Translate: ' + formatErrorText(e));
+            }
             return text;
         }
 
@@ -96,7 +246,7 @@
             
             let usedIndexes = new Set();
             safeText = safeText.replace(/\[img(\d+)\]/g, (match, num) => {
-                const idx = parseInt(num) - 1;
+                const idx = parseInt(num, 10) - 1;
                 if (urls[idx] && isValidURL(urls[idx])) {
                     usedIndexes.add(idx);
                     return `<img src="${escapeHTML(urls[idx])}" class="inline-post-img" alt="Фото" loading="lazy">`;
@@ -147,23 +297,14 @@
 Раздел 5. КАК ВСТУПИТЬ В ССБА
 Свяжитесь с нами напрямую через Telegram: @StalinHead.`;
 
-        function initAboutText() {
-            getDocs(collection(db, "about")).then((querySnapshot) => {
-                let text = defaultAboutText;
-                querySnapshot.forEach((docSnap) => {
-                    if (docSnap.id === "main_info" && docSnap.data().text) text = docSnap.data().text;
-                });
-                renderAboutParagraphs(text);
-                if (currentLang !== 'ru') applyLanguage(currentLang);
-            }).catch(() => {
-                renderAboutParagraphs(defaultAboutText);
-            });
-        }
-
-        function renderAboutParagraphs(text) {
+        function renderAboutParagraphs(text, errorNote = '') {
             const aboutContainer = document.getElementById("about-container");
+            if (!aboutContainer) return;
             const paragraphs = text.split(/\n\s*\n/).filter(p => p.trim().length > 0);
-            let html = "";
+            let html = '';
+            if (errorNote) {
+                html += `<div class="error-box-win95" style="margin-bottom:18px;">${escapeHTML(errorNote)} <button type="button" class="btn" style="margin-left:10px; padding:5px 12px; font-size:0.75rem;" onclick="retryAbout()">Повторить</button></div>`;
+            }
             paragraphs.forEach(p => {
                 const safeP = escapeHTML(p.trim());
                 html += `<p class="i18n-translatability" data-original="${safeP}">${safeP}</p>`;
@@ -171,22 +312,72 @@
             aboutContainer.innerHTML = html;
         }
 
-        async function initDynamicQuotes() {
-            const quoteContainer = document.getElementById("quote-container");
+        window.retryAbout = function() {
+            enqueueSiteTask('about', () => initAboutText(true), { highPriority: true, delayAfter: 400 });
+        };
+
+        async function initAboutText(force = false) {
+            if (!db) {
+                renderAboutParagraphs(aboutCache || defaultAboutText, 'База данных недоступна.');
+                return;
+            }
+            if (aboutCache && !force) {
+                renderAboutParagraphs(aboutCache);
+                return;
+            }
             try {
-                const querySnapshot = await getDocs(collection(db, "quotes"));
+                const querySnapshot = await fetchWithRetry(() => getDocs(collection(db, "about")), 'about', 2);
+                let text = defaultAboutText;
+                querySnapshot.forEach((docSnap) => {
+                    if (docSnap.id === "main_info" && docSnap.data().text) text = docSnap.data().text;
+                });
+                aboutCache = text;
+                renderAboutParagraphs(text);
+                if (currentLang !== 'ru') applyLanguage(currentLang);
+            } catch (err) {
+                const errText = formatErrorText(err);
+                pushDebugError('about: ' + errText);
+                const note = isOfflineLikeError(errText)
+                    ? 'Не удалось обновить «О канале»: нет соединения с сервером. Показан сохранённый текст.'
+                    : `Ошибка загрузки «О канале»: ${errText}`;
+                renderAboutParagraphs(aboutCache || defaultAboutText, note);
+            }
+        }
+
+        async function initDynamicQuotes(force = false) {
+            const quoteContainer = document.getElementById("quote-container");
+            const fallbackQuote = "«Без революционной теории не может быть и революционного движения.» — В. И. Ленин";
+            if (!db) {
+                safelySetTextContent(quoteContainer, quotesCache.length ? formatQuote(quotesCache[0]) : fallbackQuote);
+                return;
+            }
+            if (quotesCache.length > 0 && !force) {
+                const selected = quotesCache[Math.floor(Math.random() * quotesCache.length)];
+                safelySetTextContent(quoteContainer, formatQuote(selected));
+                return;
+            }
+            try {
+                const querySnapshot = await fetchWithRetry(() => getDocs(collection(db, "quotes")), 'quotes', 2);
                 let loadedQuotes = [];
                 querySnapshot.forEach((docSnap) => {
                     const d = docSnap.data();
-                    if(d.text && d.author) loadedQuotes.push({ text: d.text, author: d.author });
+                    if (d.text && d.author) loadedQuotes.push({ text: d.text, author: d.author });
                 });
                 if (loadedQuotes.length > 0) {
+                    quotesCache = loadedQuotes;
                     const selected = loadedQuotes[Math.floor(Math.random() * loadedQuotes.length)];
-                    safelySetTextContent(quoteContainer, `«${selected.text}» — ${selected.author}`);
+                    safelySetTextContent(quoteContainer, formatQuote(selected));
                 } else {
-                    safelySetTextContent(quoteContainer, `«Без революционной теории не может быть и революционного движения.» — В. И. Ленин`);
+                    safelySetTextContent(quoteContainer, fallbackQuote);
                 }
-            } catch { safelySetTextContent(quoteContainer, "«Без революционной теории не может быть и революционного движения.» — В. И. Ленин"); }
+            } catch (err) {
+                pushDebugError('quotes: ' + formatErrorText(err));
+                safelySetTextContent(quoteContainer, quotesCache.length ? formatQuote(quotesCache[0]) : fallbackQuote);
+            }
+        }
+
+        function formatQuote(q) {
+            return `«${q.text}» — ${q.author}`;
         }
 
         window.toggleLangModal = function() {
@@ -215,7 +406,12 @@
         };
 
         async function applyLanguage(lang) {
-            const elements = Array.from(document.querySelectorAll('.i18n-translatability, .card h3, .word-text'));
+            const activeArea = currentSectionId === 'about'
+                ? document.getElementById('about-container')
+                : document.getElementById('dynamic-content-container');
+            const elements = Array.from(document.querySelectorAll('header .i18n-translatability, footer .i18n-translatability, .section-header-row .i18n-translatability, .filter-controls-bar .i18n-translatability'))
+                .concat(activeArea ? Array.from(activeArea.querySelectorAll('.i18n-translatability, .card h3, .word-text')) : []);
+
             const container = document.getElementById('progress-bar-container');
             const label = document.getElementById('progress-bar-label');
             const percent = document.getElementById('progress-bar-percent');
@@ -248,7 +444,7 @@
                 el.classList.remove('translating-pulse');
                 el.textContent = translated;
                 done++;
-                const p = Math.round((done / elements.length) * 100);
+                const p = Math.round((done / Math.max(1, elements.length)) * 100);
                 percent.textContent = `${p}%`;
                 fill.style.width = `${p}%`;
             }
@@ -265,7 +461,7 @@
             const progressFill = player.querySelector('.progress-fill');
             const timeDisplay = player.querySelector('.time-display');
             const volumeBtn = player.querySelector('.volume-btn');
-            const volumeIcon = volumeBtn.querySelector('.material-icons');
+            const volumeIcon = volumeBtn ? volumeBtn.querySelector('.material-icons') : null;
 
             const formatTime = (s) => { if (isNaN(s)) return "00:00"; const m = Math.floor(s/60), sec = Math.floor(s%60); return `${m<10?'0':''}${m}:${sec<10?'0':''}${sec}`; };
             playBtn.addEventListener('click', () => { audio.paused ? audio.play() : audio.pause(); });
@@ -277,6 +473,12 @@
                 timeDisplay.textContent = `${formatTime(audio.currentTime)} / ${formatTime(audio.duration)}`;
             });
             audio.addEventListener('loadedmetadata', () => { timeDisplay.textContent = `00:00 / ${formatTime(audio.duration)}`; });
+            if (volumeBtn && volumeIcon) {
+                volumeBtn.addEventListener('click', () => {
+                    audio.muted = !audio.muted;
+                    volumeIcon.textContent = audio.muted ? 'volume_off' : 'volume_up';
+                });
+            }
 
             let isDragging = false;
             function scrub(e) {
@@ -355,7 +557,7 @@
 
             video.addEventListener('loadeddata', () => {
                 if (video.autoplay) {
-                    video.play().catch(e => {});
+                    video.play().catch(() => {});
                 }
             });
 
@@ -364,7 +566,7 @@
                     loadVideo();
                     video.autoplay = true;
                     if (video.readyState >= 1) {
-                        video.play().catch(e => console.log("Play blocked:", e));
+                        video.play().catch(e => pushDebugError('Video play: ' + formatErrorText(e)));
                     }
                     return;
                 }
@@ -373,7 +575,7 @@
                     document.querySelectorAll('video, audio').forEach(v => {
                         if (v !== video) v.pause();
                     });
-                    video.play().catch(e => console.log("Autoplay blocked:", e));
+                    video.play().catch(e => pushDebugError('Video play: ' + formatErrorText(e)));
                 } else {
                     video.pause();
                 }
@@ -498,7 +700,7 @@
                 menuQualityBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
                     if (moreMenu) moreMenu.classList.remove('open');
-                    openSelectorModal('Качество видео', ['Авто', '720p', '480p', '360p'], 'Авто', (val) => {});
+                    openSelectorModal('Качество видео', ['Авто', '720p', '480p', '360p'], 'Авто', () => {});
                 });
             }
 
@@ -539,7 +741,7 @@
                         }
                     }
                 } catch (err) {
-                    console.log("Fullscreen error:", err);
+                    pushDebugError('Fullscreen: ' + formatErrorText(err));
                 }
             }
 
@@ -572,7 +774,7 @@
                     const shareUrl = `${window.location.origin}${window.location.pathname.replace(/index.*\.html$/, '')}page.html?id=${postId}&type=${currentSectionId}`;
 
                     if (navigator.share) {
-                        navigator.share({ title: title, text: title, url: shareUrl }).catch(err => console.log('Share canceled', err));
+                        navigator.share({ title: title, text: title, url: shareUrl }).catch(() => {});
                     } else {
                         navigator.clipboard.writeText(shareUrl).then(() => { alert('Ссылка на пост скопирована!'); }).catch(() => { prompt('Скопируйте ссылку:', shareUrl); });
                     }
@@ -591,7 +793,7 @@
             let html = '';
             options.forEach(opt => {
                 const isActive = opt === currentVal ? 'active' : '';
-                html += `<button class="selector-option-btn ${isActive}" type="button" onclick="selectOption('${opt}')">${opt}</button>`;
+                html += `<button class="selector-option-btn ${isActive}" type="button" onclick="selectOption('${escapeJsAttr(opt)}')">${escapeHTML(opt)}</button>`;
             });
             container.innerHTML = html;
             document.getElementById('selector-modal').style.display = 'flex';
@@ -786,7 +988,7 @@
 
                 if (sectionId === "video") {
                     html += `
-                        <div class="card media-card media-card-stable" data-id="${id}">
+                        <div class="card media-card media-card-stable" data-id="${escapeHTML(id)}">
                             <h3 class="media-title-center i18n-translatability" data-original="${safeTitle}">${safeTitle}</h3>
                             <div class="scroll-content" style="width: 100%;">
                                 ${safeMediaUrl ? `
@@ -823,7 +1025,7 @@
                         </div>`;
                 } else if (sectionId === "music") {
                     html += `
-                        <div class="card media-card media-card-stable" data-id="${id}">
+                        <div class="card media-card media-card-stable" data-id="${escapeHTML(id)}">
                             <h3 class="media-title-center i18n-translatability" data-original="${safeTitle}">${safeTitle}</h3>
                             <div class="scroll-content" style="width: 100%;">
                                 ${safeMediaUrl ? `
@@ -840,10 +1042,10 @@
                         </div>`;
                 } else {
                     html += `
-                        <div class="card media-card-stable" data-id="${id}">
+                        <div class="card media-card-stable" data-id="${escapeHTML(id)}">
                             <h3 class="i18n-translatability" data-original="${safeTitle}">${safeTitle}</h3>
                             <div class="scroll-content">${parsedContent}</div>
-                            ${sectionId === "books" && safeMediaUrl ? `<a href="${safeMediaUrl}" target="_blank" class="btn i18n-translatability" style="margin-top:15px;">Скачать / Читать</a>` : ''}
+                            ${sectionId === "books" && safeMediaUrl ? `<a href="${safeMediaUrl}" target="_blank" rel="noopener noreferrer" class="btn i18n-translatability" style="margin-top:15px;">Скачать / Читать</a>` : ''}
                         </div>`;
                 }
             });
@@ -859,7 +1061,7 @@
             if (currentLang !== 'ru') applyLanguage(currentLang);
         }
 
-        window.showSection = async function(sectionId) {
+        window.showSection = async function(sectionId, forceReload = false) {
             currentSectionId = sectionId;
 
             document.querySelectorAll('nav a').forEach(a => a.classList.remove('active'));
@@ -896,7 +1098,7 @@
             titleEl.innerText = titleText;
             titleEl.setAttribute('data-original', titleText);
 
-            if (sectionCache.has(sectionId)) {
+            if (sectionCache.has(sectionId) && !forceReload) {
                 currentDocsCache = sectionCache.get(sectionId);
                 updateYearSelectOptions(currentDocsCache);
                 renderFilteredCards();
@@ -907,33 +1109,44 @@
             container.innerHTML = `<div class="card media-card-stable" style="grid-column: 1 / -1;"><p style="text-align:center; color:#888;">Загрузка данных...</p></div>`;
 
             try {
+                if (!db) throw new Error('База данных не инициализирована');
                 const q = query(collection(db, sectionId), orderBy("createdAt", "desc"));
                 update(40);
-                const querySnapshot = await getDocs(q);
+                const querySnapshot = await fetchWithRetry(() => getDocs(q), `section:${sectionId}`, 2);
                 update(80);
 
-                currentDocsCache = [];
+                const docs = [];
                 querySnapshot.forEach((docSnap) => {
-                    currentDocsCache.push({ id: docSnap.id, ...docSnap.data() });
+                    docs.push({ id: docSnap.id, ...docSnap.data() });
                 });
 
-                sectionCache.set(sectionId, currentDocsCache);
+                currentDocsCache = docs;
+                sectionCache.set(sectionId, docs);
                 updateYearSelectOptions(currentDocsCache);
                 renderFilteredCards();
                 update(100);
             } catch (err) {
-                console.error("Load error:", err);
-                container.innerHTML = `<div class="card media-card-stable" style="grid-column: 1 / -1; text-align:center;"><p style="color:#ff3333;">Ошибка загрузки данных.</p><button class="btn" onclick="showSection('${sectionId}')">Повторить</button></div>`;
+                const errText = formatErrorText(err);
+                pushDebugError(`section(${sectionId}): ` + errText);
+                const msg = isOfflineLikeError(errText)
+                    ? 'Не удалось загрузить публикации: нет соединения с сервером.'
+                    : `Ошибка загрузки данных: ${escapeHTML(errText)}`;
+                container.innerHTML = `
+                    <div class="card media-card-stable" style="grid-column: 1 / -1; text-align:center;">
+                        <div class="error-box-win95" style="margin-bottom:14px;">${msg}</div>
+                        <button class="btn" type="button" onclick="showSection('${escapeJsAttr(sectionId)}', true)">Повторить</button>
+                    </div>`;
             } finally {
                 hideProgressUI();
             }
         };
 
         window.registerView = async function(collectionName, docId) {
+            if (!db) return;
             const key = `${collectionName}_${docId}`;
             if (viewedPosts.has(key)) return;
             viewedPosts.add(key);
-            try { await updateDoc(doc(db, collectionName, docId), { views: increment(1) }); } catch(e) {}
+            try { await updateDoc(doc(db, collectionName, docId), { views: increment(1) }); } catch (e) {}
         };
 
         // === СЧЁТЧИК ДО НОВОГО ГОДА ===
@@ -1043,12 +1256,13 @@
         }
 
         window.addEventListener('DOMContentLoaded', () => {
-            initAboutText();
-            initDynamicQuotes();
+            renderDebugConsole();
             initGarland();
             initNewYearCountdown();
             initSnowfall();
             showSection('about');
+            enqueueSiteTask('about', () => initAboutText(false), { highPriority: true, delayAfter: 500 });
+            enqueueSiteTask('quotes', () => initDynamicQuotes(false), { highPriority: false, delayAfter: 650 });
         });
     </script>
 
@@ -1264,6 +1478,17 @@
         @keyframes pulseText { 0% { opacity: 0.3; } 50% { opacity: 0.8; } 100% { opacity: 0.3; } }
 
         .grid-display { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 25px; align-items: start; }
+
+        .error-box-win95 {
+            background: #2b1215;
+            border: 1px solid #dd0000;
+            color: #ff9e9e;
+            padding: 12px 14px;
+            font-family: 'Montserrat', sans-serif;
+            font-size: 0.85rem;
+            word-break: break-word;
+            text-align: left;
+        }
 
         .media-card-stable { 
             opacity: 1 !important; transform: none !important; animation: none !important;
@@ -1557,6 +1782,17 @@
         .disclaimer-title { font-size: 1.3rem; font-weight: 900; display: block; margin-bottom: 5px; }
         .copyright-text { text-align: center; color: #444; font-size: 0.85rem; text-transform: uppercase; font-weight: bold; margin-top: 20px; display: block; }
 
+        .footer-debug-bar { max-width: 750px; margin: 18px auto 0 auto; display: flex; justify-content: center; }
+        .debug-toggle-btn { background: #1a1a1c; color: #a0a0a5; border: 1px solid #2d2d30; padding: 6px 12px; font-family: 'Montserrat', sans-serif; font-size: 0.72rem; font-weight: bold; cursor: pointer; text-transform: uppercase; }
+        footer.has-errors .debug-toggle-btn { color: #fff; border-color: #dd0000; background: #3b0d0d; }
+        #debug-console-panel { display: none; max-width: 750px; margin: 10px auto 0 auto; background: #0c0c0e; border: 1px solid #2d2d30; padding: 10px 12px; }
+        #debug-console-panel.has-errors { border-color: #dd0000; }
+        #debug-console-panel.open { display: block; }
+        .debug-console-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-family: 'Montserrat', sans-serif; font-size: 0.74rem; font-weight: bold; color: #dd0000; }
+        .debug-clear-btn { background: #2d2d30; color: #fff; border: none; padding: 4px 8px; font-family: 'Montserrat', sans-serif; font-size: 0.7rem; cursor: pointer; }
+        .debug-log-line { font-family: monospace; font-size: 0.8rem; color: #ff9e9e; border-bottom: 1px solid #1e1e24; padding: 3px 0; word-break: break-word; text-align: left; }
+        .debug-log-empty { font-family: monospace; font-size: 0.8rem; color: #8a8a8f; text-align: left; }
+
         @media (max-width: 768px) {
             .section-header-row { flex-direction: column; align-items: flex-start; gap: 15px; }
             .section-title { font-size: 1.6rem; }
@@ -1652,7 +1888,7 @@
             <div class="lang-switch-box">
                 <button class="lang-btn active" data-lang="ru" onclick="switchLanguage('ru')">RU</button>
                 <button class="lang-btn" data-lang="en" onclick="switchLanguage('en')">EN</button>
-                <button class="lang-more-btn" onclick="toggleLangModal()">+ Ещё</button>
+                <button class="lang-more-btn" type="button" onclick="toggleLangModal()">+ Ещё</button>
 
                 <div class="lang-modal" id="lang-modal">
                     <span class="lang-modal-title">Популярные</span>
@@ -1701,8 +1937,8 @@
         <h4 id="selector-modal-title">Параметр</h4>
         <div class="selector-options-grid" id="selector-options-container"></div>
         <div class="modal-buttons">
-            <button class="btn" onclick="closeSelectorModal(true)">Готово</button>
-            <button class="btn btn-secondary" onclick="closeSelectorModal(false)" style="margin-top: 5px;">Отмена</button>
+            <button class="btn" type="button" onclick="closeSelectorModal(true)">Готово</button>
+            <button class="btn btn-secondary" type="button" onclick="closeSelectorModal(false)" style="margin-top: 5px;">Отмена</button>
         </div>
     </div>
 </div>
@@ -1731,6 +1967,17 @@
         <span class="disclaimer-body i18n-translatability">Материалы сайта носят историко-архивный и публицистический характер. 18+</span>
     </div>
     <span class="copyright-text i18n-translatability">&copy; 2026-2027 ССБА. Все права защищены.</span>
+    <div class="footer-debug-bar">
+        <button type="button" class="debug-toggle-btn" onclick="toggleDebugConsole()">КОНСОЛЬ</button>
+    </div>
+    <div id="debug-console-panel">
+        <div class="debug-console-header">
+            <span>КОНСОЛЬ ОШИБОК</span>
+            <button type="button" class="debug-clear-btn" onclick="clearDebugConsole()">ОЧИСТИТЬ</button>
+        </div>
+        <div id="debug-console-list"></div>
+    </div>
 </footer>
 </body>
 </html>
+```[cite: 6]
